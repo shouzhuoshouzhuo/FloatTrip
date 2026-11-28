@@ -23,10 +23,13 @@ def build_main_agent_graph(
             thinking=True,
             reasoning_effort=os.getenv("MAIN_AGENT_REASONING_EFFORT", "high"),
         )
+    from app.chat.loop_middleware import MainAgentLoopMiddleware
+
     return create_agent(
         model=llm,
         tools=tools,
         system_prompt=MAIN_AGENT_SYSTEM,
+        middleware=[MainAgentLoopMiddleware()],
         context_schema=MainAgentContext,
         checkpointer=checkpointer,
         name="floattrip_main_agent",

@@ -25,7 +25,7 @@
 
 主 Agent 通过 `submit_current_brief` / `start_revision` 调用两个子任务。默认 ReAct 路径中，它们在当前 Chat Run 内执行，不创建独立的子 Run。子图内部流程由 LangGraph 固定编排；主 Agent 不直接选择每个内部节点。进度由 Runtime 发布到界面，子任务结束后将行程 ID 作为工具结果返回。
 
-主 Agent 还有 6 个普通工具：`get_travel_memory`、`get_planning_context`、`find_saved_itineraries`、`get_saved_itinerary`、`update_current_brief`、`control_run`。这些是服务端业务操作，不是独立 Agent。
+主 Agent 还有这些普通工具：`get_travel_memory`、`get_planning_context`、`find_saved_itineraries`、`get_saved_itinerary`、`update_current_brief`、`control_run`，以及按引用重读被压缩结果的 `read_stored_tool_result`。这些是服务端业务操作，不是独立 Agent。长循环或预算、进度、待确认事项需要模型注意时，请求末尾会追加 System Reminder；稳定系统前缀保持在最前。
 
 Runtime 管理排队、并发、持久事件、取消重试和 interrupt 恢复。默认主图接入 SQLite checkpointer；工具内部构建的规划/修改子图没有显式传入 checkpointer，不能据此宣称每个子节点都能独立恢复。另有注册到调度器的独立规划/修改 Worker 路径。
 

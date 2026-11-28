@@ -82,7 +82,7 @@ class MainAgentToolTests(unittest.IsolatedAsyncioTestCase):
     def test_public_tool_schemas_never_expose_identity(self):
         forbidden = {"user_id", "conversation_id", "chat_run_id", "memory_revision", "runtime"}
         registered = build_main_agent_tools(self.tools)
-        self.assertEqual(len(registered), 8)
+        self.assertEqual(len(registered), 9)
         for tool in registered:
             self.assertFalse(forbidden.intersection(tool.args), tool.name)
 
