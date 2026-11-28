@@ -33,6 +33,8 @@ Chat Graph / Planning Graph
 | `CHAT_SUMMARY_TARGET_TOKENS` | 600 | 结构化摘要目标大小 |
 | `CHAT_RECENT_TURNS` | 6 | 压缩后保留的完整最近轮次 |
 | `CHAT_MAX_MESSAGE_TOKENS` | 1200 | 单条用户消息预算 |
+| `CHAT_REMINDER_MIN_TOOL_CALLS` | 3 | 主 Agent 工具调用达到该次数后，在模型请求末尾插入 System Reminder |
+| `CHAT_TOOL_RESULT_MAX_CHARS` | 4000 | 超过后把 POI / 行程工具结果存为工件，上下文改为短引用 |
 | `CHAT_SUMMARY_MODEL` | 当前 provider 默认模型 | 可选摘要模型覆盖 |
 | `MEMORY_EXTRACTION_MODEL` | 当前 provider 默认模型 | 可选长期记忆提取模型覆盖 |
 | `MEMORY_EXTRACTION_INPUT_TOKENS` | 6000 | 归档提取的单批输入预算 |
@@ -76,6 +78,18 @@ exactly-once 执行或跨节点 SSE fan-out。若部署多个应用实例，需�
 
 记忆租约回归：`python -m pytest tests/test_memory_leases.py tests/test_conversation_memory.py tests/test_planning_memory.py -q`。
 包含独立进程争抢、第二实例启动、持续续租、旧凭证拒写、分批接管、事务回滚、重试上限及旧库迁移。
+
+## 主 Agent 状态提醒
+
+默认 ReAct 路径在调用模型前检查本轮循环。下面任一情况成立时，把一条 System Reminder 追加到该次请求的消息末尾，不写入 checkpoint，也不改写系统提示词或冻结记忆：
+
+- 工具调用次数达到 `CHAT_REMINDER_MIN_TOOL_CALLS`。
+- 工具结果表示规划已暂停、正在等待用户补充，或活动任务处于 `waiting_user`。
+- 已启用高德联网预算（`AMAP_BUDGET_DB`）且剩余额度进入紧张区间。未启用时，提醒里写明当前未单独计数，不编造额度。
+
+提醒固定包含四项：工具调用次数、剩余额度、任务进度、待确认 / 等待用户。短对话且没有上述变化时不插入，避免无谓改动前缀之后的内容。
+
+超过 `CHAT_TOOL_RESULT_MAX_CHARS` 的工具结果会把全文留在工具消息的工件里，模型只看到带 `ref` 的占位说明，并可调用 `read_stored_tool_result` 分段重读。展示给用户的方案卡片仍走原来的消息附件，不把整段 POI 正文持久化到会话消息。
 
 ## 观测
 

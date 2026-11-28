@@ -35,6 +35,23 @@ MessageArtifact = ItineraryCollectionArtifact
 _artifact_adapter = TypeAdapter(MessageArtifact)
 
 
+def public_tool_artifact(value: Any) -> dict[str, Any] | None:
+    """Return a user-visible itinerary card carried on a tool message.
+
+    Oversized tool bodies are stored beside that card and must not be persisted
+    as a chat attachment.
+    """
+    if not isinstance(value, dict):
+        return None
+    if value.get("type") == "itinerary_collection":
+        return value
+    if value.get("type") == "stored_tool_result":
+        nested = value.get("public")
+        if isinstance(nested, dict) and nested.get("type") == "itinerary_collection":
+            return nested
+    return None
+
+
 def validate_message_artifacts(value: Any) -> list[dict[str, Any]]:
     """Return JSON-safe public artifacts or reject oversized/unknown payloads."""
     if value is None:

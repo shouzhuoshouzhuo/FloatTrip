@@ -8,6 +8,7 @@ from typing import Literal
 from langchain.tools import ToolRuntime, tool
 
 from app.chat.models import MainAgentContext, PlanningBriefPatch
+from app.chat.tool_results import read_stored_tool_result as read_stored_payload
 from app.chat.tool_service import MainAgentToolService
 
 
@@ -164,8 +165,23 @@ def build_main_agent_tools(service: MainAgentToolService):
             runtime.context, run_id, action
         )).model_dump(mode="json"))
 
+    @tool
+    def read_stored_tool_result(
+        ref: str,
+        offset: int = 0,
+        limit: int = 1500,
+        *,
+        runtime: ToolRuntime[MainAgentContext],
+    ) -> str:
+        """按引用重读被压缩的 POI 或行程工具结果片段。ref 只来自 stored_tool_result 占位符，不要猜测。"""
+        state = getattr(runtime, "state", None) or {}
+        messages = state.get("messages") if isinstance(state, dict) else []
+        return _json(read_stored_payload(
+            list(messages or []), ref, offset=offset, limit=limit,
+        ))
+
     return [
         get_travel_memory, get_planning_context, find_saved_itineraries,
         get_saved_itinerary, update_current_brief, submit_current_brief,
-        start_revision, control_run,
+        start_revision, control_run, read_stored_tool_result,
     ]

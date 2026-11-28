@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 
 from app.chat.models import DialogueDecision
 from app.chat.models import MainAgentContext
-from app.chat.artifacts import validate_message_artifacts
+from app.chat.artifacts import public_tool_artifact, validate_message_artifacts
+from app.chat.tool_results import tool_result_text
 from app.chat.prompts import main_agent_messages
 from app.core.database import get_conn
 from app.chat.memory_service import ChatMemoryService
@@ -480,8 +481,10 @@ class ChatService:
             if message_type == "tool":
                 tool_calls += 1
                 try:
-                    tool_payload = json.loads(str(getattr(message, "content", "") or "{}"))
+                    tool_payload = json.loads(tool_result_text(message) or "{}")
                 except (TypeError, ValueError, json.JSONDecodeError):
+                    tool_payload = {}
+                if not isinstance(tool_payload, dict):
                     tool_payload = {}
                 if (
                     tool_payload.get("ok") is True
@@ -490,8 +493,8 @@ class ChatService:
                 ):
                     planning_handoff = True
                     handoff_itinerary_id = str(tool_payload["data"]["itinerary_id"])
-                artifact = getattr(message, "artifact", None)
-                if isinstance(artifact, dict):
+                artifact = public_tool_artifact(getattr(message, "artifact", None))
+                if artifact is not None:
                     artifacts.append(artifact)
             elif message_type == "ai":
                 agent_turns += 1
