@@ -225,7 +225,8 @@ function ChatPage({
   currentUsername, onRequestLogin, onOpenPlan,
   revisionTrigger, onRevisionConsumed,
   initialDraft = "", onInitialDraftConsumed,
-  embedded = false, inputDisabled = false, onBeforeConversationChange, relatedPlanId = null, onBack, onToggleDetail, onPlanResult, onClearPlan,
+  onJourneyChange, visiblePlan, fullChat, onRevealTrip,
+  embedded = false, inputDisabled = false, onBeforeConversationChange, relatedPlanId = null, onToggleDetail, onPlanResult, onClearPlan,
 }) {
   const [conversations, setConversations] = React.useState([]);
   const [activeId, setActiveId] = React.useState(null);
@@ -252,7 +253,6 @@ function ChatPage({
   const activeIdRef = React.useRef(null);
   const runNodesRef = React.useRef({});
   const composerRef = React.useRef(null);
-  const firstJourneyRef = React.useRef(null);
   const errorRef = React.useRef(null);
   const consumedRevisionNoncesRef = React.useRef(new Set());
   const activityItems = ChatState.activityItems(state);
@@ -266,6 +266,35 @@ function ChatPage({
     || blockingRuns[blockingRuns.length - 1]
     || null;
   const activeRuns = blockingRun?.journey_step_index !== undefined ? [blockingRun] : [];
+  const [finishingId, setFinishingId] = React.useState(null);
+  const previewRun = blockingRun || state.runs[finishingId];
+  const previewId = previewRun?.status === "waiting_user" ? null : previewRun?.id;
+  const stage = previewRun ? flightStage(previewRun) : 0;
+  const planning = !!blockingRun?.product_stage;
+  const brief = Object.values(state.briefs).at(-1);
+  const destination = previewRun?.request_snapshot?.destination
+    || (brief?.status === "ready" || previewRun?.product_stage ? brief?.data?.destination : null);
+  React.useEffect(() => {
+    onJourneyChange?.(previewId ? { id: previewId, stage, destination, planning } : null);
+  }, [previewId, stage, destination, planning, onJourneyChange]);
+
+  // New text follows the bottom until the reader scrolls back in the conversation.
+  const feedRef = React.useRef(null);
+  const followFeed = React.useRef(true);
+  React.useLayoutEffect(() => { followFeed.current = true; }, [activeId]);
+  React.useLayoutEffect(() => {
+    const feed = feedRef.current;
+    if (feed && followFeed.current) feed.scrollTop = feed.scrollHeight;
+  }, [state, visiblePlan, loading]);
+  React.useEffect(() => {
+    const feed = feedRef.current;
+    if (!feed || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (followFeed.current) feed.scrollTop = feed.scrollHeight;
+    });
+    observer.observe(feed);
+    return () => observer.disconnect();
+  }, []);
   const activeConversation = conversations.find(item => item.id === activeId) || null;
   const conversationArchived = activeConversation?.status === "archived";
   const hasConversationMessages = Object.keys(state.messages || {}).length > 0;
@@ -322,6 +351,7 @@ function ChatPage({
     const cursor = explicitCursor === null
       ? Number(localStorage.getItem(`run-cursor:${run.id}`) || 0)
       : Number(explicitCursor);
+    let handledTerminal = false;
     streamRuntimeRun(run.id, cursor, {
       onAbort: abort => { abortsRef.current[run.id] = abort; },
       onEvent: event => {
@@ -332,15 +362,19 @@ function ChatPage({
         ) || (event.kind === "end" && event.payload?.status === "succeeded");
         const terminal = ["succeeded", "failed", "cancelled"].includes(event.payload?.status)
           && (event.payload?.kind === "run.status" || event.kind === "end");
-        if (terminal && activeIdRef.current === run.conversation_id) {
-          getRun(run.id).then(updated => {
+        if (terminal && !handledTerminal) {
+          handledTerminal = true;
+          if (completed) setFinishingId(run.id);
+          getRun(run.id).then(async updated => {
             if (activeIdRef.current !== run.conversation_id) return;
             setState(previous => ({ ...previous, runs: { ...previous.runs, [run.id]: { ...previous.runs[run.id], ...updated } } }));
-            if (completed && updated.result_itinerary_id) resultCallbackRef.current?.(updated.result_itinerary_id);
-          }).catch(() => {});
-        }
-        if (run.kind === "chat" && completed && run.journey_step_index !== undefined) {
-          markViewedIfVisible(run.conversation_id);
+            if (completed && updated.result_itinerary_id) {
+              markViewedIfVisible(run.conversation_id);
+              await resultCallbackRef.current?.(updated.result_itinerary_id);
+            }
+          }).catch(() => {
+            if (activeIdRef.current === run.conversation_id) setError("更新对话失败，请恢复对话");
+          }).finally(() => setFinishingId(id => id === run.id ? null : id));
         }
       },
       onClose: () => { delete abortsRef.current[run.id]; },
@@ -425,22 +459,6 @@ function ChatPage({
       Object.values(abortsRef.current).forEach(abort => abort());
     };
   }, [currentUsername]); // eslint-disable-line
-
-  // 没有行程时，以「生成中的旅程」取代空白聊天舞台；系统要求减少动态时完全跳过。
-  React.useEffect(() => {
-    if (loading || activityItems.length || !firstJourneyRef.current || !window.gsap) return undefined;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
-    const root = firstJourneyRef.current;
-    const ctx = window.gsap.context(() => {
-      const tl = window.gsap.timeline({ defaults: { ease: "power3.out" } });
-      tl.from(".first-journey-orbit", { scale: .72, autoAlpha: 0, duration: .72 })
-        .from(".first-journey-route path", { strokeDashoffset: 220, duration: .9, stagger: .1 }, "<.12")
-        .from(".first-journey-pin", { y: 18, scale: .25, autoAlpha: 0, duration: .42, stagger: .11, ease: "back.out(1.8)" }, "<.28")
-        .from(".first-journey-copy > *", { y: 15, autoAlpha: 0, duration: .45, stagger: .1 }, "<.05");
-      window.gsap.to(".first-journey-sun", { y: -7, duration: 2.1, ease: "sine.inOut", repeat: -1, yoyo: true });
-    }, root);
-    return () => ctx.revert();
-  }, [loading, activityItems.length]);
 
   React.useEffect(() => {
     if (!currentUsername) return;
@@ -733,7 +751,6 @@ function ChatPage({
 
   return (
     <div className={`chat-shell workspace-shell page-fade ${embedded ? "embedded-chat" : ""} ${blockingRun?.status === "waiting_user" ? "clarification-active" : ""}`}>
-      {embedded && <div className="studio-chat-toolbar"><button onClick={onBack}><UiIcon name="arrow-right" size={16} />首页</button><span /><button onClick={() => setSidebarOpen(value => !value)} aria-expanded={sidebarOpen}><UiIcon name="menu" size={16} />历史对话</button><button onClick={onToggleDetail}><UiIcon name="map" size={16} />详情</button></div>}
       <aside className={`chat-sidebar ${sidebarOpen ? "open" : ""}`} aria-label="旅行工作区记录">
         <div className="chat-sidebar-head">
           {embedded && <button onClick={() => setSidebarOpen(false)} aria-label="关闭历史对话"><UiIcon name="close" size={16} /></button>}
@@ -769,73 +786,74 @@ function ChatPage({
       </aside>
       <main className="chat-main">
         <div className="chat-header">
-          <button className="chat-sidebar-toggle" onClick={() => setSidebarOpen(value => !value)}
-            aria-expanded={sidebarOpen} aria-label="打开旅行对话列表"><UiIcon name="menu" size={19} /></button>
-          <div className="chat-title-copy">
-            <h2>旅行工作区</h2>
-            <p>{conversationArchived ? "这段旅程已归档，途见正在把有用的旅行习惯整理进画像。" : "行程、路线和细节在这里生长；需要时，再叫途见一起推敲。"}</p>
-          </div>
-          {activeConversation && !conversationArchived && (
-            <div className="chat-memory-actions">
-              {hasConversationMessages && <button className="chat-compress-btn" disabled={compressing} onClick={compressCurrent} aria-label="立即压缩较早的完整对话轮次">
-                <UiIcon name="compress" size={15} />{compressing ? "正在压缩…" : "主动压缩"}
+          {!embedded && <button className="chat-sidebar-toggle" onClick={() => setSidebarOpen(value => !value)}
+            aria-expanded={sidebarOpen} aria-label="打开旅行对话列表"><UiIcon name="menu" size={19}/></button>}
+          <h2><BrandMark size={25} decorative/>途见 AI</h2>
+          {embedded && <div className="studio-chat-toolbar">
+            <button onClick={newConversation} aria-label="新旅程" title="新旅程"><UiIcon name="plus" size={16}/><span>新旅程</span></button>
+            <button onClick={() => setSidebarOpen(value => !value)} title="历史对话" aria-label="历史对话" aria-expanded={sidebarOpen}>
+              <UiIcon name="clock" size={17}/>
+            </button>
+          </div>}
+          <details className="chat-tools" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }} onKeyDown={event => {
+            if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary").focus(); }
+          }}>
+            <summary aria-label="更多对话操作" title="更多对话操作"><UiIcon name="more" size={18}/></summary>
+            <div className="sl-menu" onClick={event => { event.currentTarget.parentElement.open = false; }}>
+              {embedded && <button onClick={onToggleDetail}><UiIcon name="panel" size={15}/>
+                <span className="wide-toggle">{fullChat ? "显示行程详情" : "展开对话"}</span><span className="phone-toggle">查看行程</span>
               </button>}
-              <button className="chat-archive-btn" onClick={archiveCurrent}><UiIcon name="archive" size={15} />归档对话</button>
+              {activeConversation && !conversationArchived && <>
+                {hasConversationMessages && <button disabled={compressing} onClick={compressCurrent} aria-label="立即压缩较早的完整对话轮次">
+                  <UiIcon name="compress" size={15}/>{compressing ? "正在压缩…" : "主动压缩"}
+                </button>}
+                <button onClick={archiveCurrent}><UiIcon name="archive" size={15}/>归档对话</button>
+              </>}
             </div>
-          )}
-          {conversationArchived && (
-            <span className={`memory-finalization ${activeConversation.finalization_status || "pending"}`}>
-              {activeConversation.finalization_status === "succeeded" ? "记忆已整理" : activeConversation.finalization_status === "failed" ? "记忆整理失败" : "记忆整理中"}
-            </span>
-          )}
-          {blockingRun && <span className="chat-task-count">{blockingRun.status === "waiting_user" ? "等待你补充" : "当前对话处理中"}</span>}
+          </details>
         </div>
+        {conversationArchived && <div className="memory-finalization">
+          已归档 · {activeConversation.finalization_status === "succeeded" ? "记忆已整理" : activeConversation.finalization_status === "failed" ? "记忆整理失败" : "记忆整理中"}
+        </div>}
         {compressionFeedback && <div className="chat-compression-feedback" role="status">
           <UiIcon name="check" size={14} />{compressionFeedback}
         </div>}
-        <div className="chat-feed" role="log" aria-label="旅行对话活动" aria-live="off" tabIndex={0}>
+        <div className="chat-feed" ref={feedRef} onScroll={event => {
+          const feed = event.currentTarget;
+          followFeed.current = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 44;
+        }} role="log" aria-label="旅行对话活动" aria-live="off" tabIndex={0}>
           {loading && <div className="chat-empty">正在恢复对话…</div>}
           {!loading && activityItems.length === 0 && (
-            <div ref={firstJourneyRef} className="first-journey">
-              <div className="first-journey-orbit" aria-hidden="true">
-                <i className="first-journey-sun" />
-                <svg className="first-journey-route" viewBox="0 0 360 164" fill="none"><path d="M22 123C76 125 83 42 145 77s67 66 111 22c26-27 53-17 80-8" /></svg>
-                <b className="first-journey-pin pin-a">1</b><b className="first-journey-pin pin-b">2</b><b className="first-journey-pin pin-c">3</b>
-                <span>下一段旅程</span>
-              </div>
+            <div className="first-journey">
               <div className="first-journey-copy">
-                <span className="chat-empty-kicker">YOUR NEXT ITINERARY</span>
-                <strong>先写下目的地，<br />我们把它铺成路线。</strong>
-                <p>告诉我目的地、时间和旅行偏好，我们一起把想法整理成右侧的完整行程。</p>
+                <BrandMark size={46} decorative/>
+                <strong>这次想去哪里？</strong>
+                <p>告诉我目的地、时间和旅行偏好，或者从一个问题开始。</p>
                 <div className="chat-empty-prompts">
-                  <button onClick={() => setDraft("十月适合去云南吗？")}>找找灵感<small>十月适合去云南吗？</small></button>
-                  <button onClick={() => setDraft("帮我规划去云南旅行")}>创建行程<small>帮我规划去云南旅行</small></button>
+                  {[
+                    ["compass", "找找灵感", "十月适合去云南吗？"],
+                    ["map", "规划旅行", "帮我安排大理三日游"],
+                  ].map(([icon, label, prompt]) => (
+                    <button key={icon} onClick={() => { setDraft(prompt); composerRef.current?.focus(); }}>
+                      <UiIcon name={icon}/>{label}<small>{prompt}</small>
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
           )}
           <ActivityTimeline
             items={activityItems}
+            processing={!!blockingRun} previewId={previewId}
+            visiblePlan={visiblePlan} relatedPlanId={relatedPlanId} onRevealTrip={onRevealTrip}
             currentUsername={currentUsername}
             onBriefUpdate={refreshBrief}
             onBriefSubmit={submitBrief}
             onBriefDiscard={discardBrief}
-            onRunCancel={run => controlRun(run, "cancel")}
             onRunRetry={run => controlRun(run, "retry")}
             onChatRetry={run => controlRun(run, "retry")}
-            onRunOpen={run => run.result_itinerary_id && onOpenPlan?.(run.result_itinerary_id)}
-            onRunModify={run => {
-              setComposerTarget({
-                mode: "revision",
-                itineraryId: run.result_itinerary_id,
-                label: `${run.request_snapshot?.destination || "这份行程"} · 继续修改`,
-              });
-              setDraft("");
-            }}
-            onRunReply={run => {
-              setComposerTarget({ mode: "resume", run, label: `${run.request_snapshot?.destination || "规划任务"} · 回复` });
-              setDraft("");
-            }}
             registerRunNode={registerRunNode}
             onItineraryOpen={itineraryId => onOpenPlan?.(itineraryId)}
             onItineraryReference={referenceItinerary}
@@ -986,23 +1004,28 @@ function JourneyPlans({ sectionRef, sentinelRef, plans, loading, loadingMore, er
 function ActivityTimeline({
   items, currentUsername,
   onBriefUpdate, onBriefSubmit, onBriefDiscard,
-  onRunCancel, onRunRetry, onRunOpen, onRunModify, onRunReply, onChatRetry,
+  processing, previewId, visiblePlan, relatedPlanId, onRevealTrip, onRunRetry, onChatRetry,
   registerRunNode, onItineraryOpen, onItineraryReference, referenceDisabled,
 }) {
   return items.map(item => {
     if (item.type === "message") {
       const message = item.entity;
+      const hasResult = !message.streaming && message.role === "assistant" && message.related_itinerary_id;
+      if (hasResult && previewId && message.related_run_id === previewId) return null;
+      const showReceipt = hasResult && visiblePlan && message.related_itinerary_id === relatedPlanId;
+      const resultNotice = showReceipt && message.content === `${visiblePlan.destination}的行程已生成，可以打开查看安排和出行注意事项。`;
       return (
         <article key={item.key} className={`chat-message ${message.role}`} aria-label={message.role === "user" ? "你的消息" : "途见的回复"}>
           <div className="chat-avatar" aria-hidden="true">{message.role === "user" ? currentUsername?.slice(-1) : <BrandMark size={30} decorative />}</div>
           <div className="chat-message-stack">
             <div className="chat-bubble">
-              {message.role === "assistant"
+              {resultNotice ? null : message.role === "assistant"
                 ? <ChatMessageContent content={message.content} />
                 : message.content}
               {message.streaming && <span className="typing-caret" aria-hidden="true" />}
               {!message.streaming && <MessageArtifacts artifacts={message.artifacts} onOpen={onItineraryOpen} onReference={onItineraryReference} referenceDisabled={referenceDisabled} />}
-              {!message.streaming && message.role === "assistant" && message.related_itinerary_id && (
+              {showReceipt ? <TripReceipt plan={visiblePlan} planId={relatedPlanId}
+                onView={onRevealTrip} onReference={onItineraryReference} disabled={referenceDisabled}/> : hasResult && (
                 <div className="final-itinerary-actions">
                   <button onClick={() => onItineraryOpen?.(message.related_itinerary_id)}>打开完整行程</button>
                 </div>
@@ -1013,6 +1036,7 @@ function ActivityTimeline({
       );
     }
     if (item.type === "brief") {
+      if (processing) return null;
       return (
         <PlanningBriefCard
           key={item.key}
@@ -1031,8 +1055,7 @@ function ActivityTimeline({
         <article key={item.key} className="chat-thinking" role="status" aria-live="polite">
           <div className="chat-avatar" aria-hidden="true"><BrandMark size={30} decorative /></div>
           <div className="chat-thinking-body">
-            <span className="chat-thinking-kicker">{isQueued ? "收到，正在接住这句话" : activityLabel ? "途见正在为你处理" : "途见正在思考"}</span>
-            <strong>{isQueued ? "正在准备理解你的旅行想法…" : activityLabel || "正在梳理目的地、日期和你的偏好…"}</strong>
+            <strong>{isQueued ? "正在准备" : activityLabel || "正在梳理你的旅行想法"}</strong>
             <span className="chat-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
           </div>
         </article>
@@ -1056,61 +1079,134 @@ function ActivityTimeline({
         key={item.key}
         refNode={node => registerRunNode(run.id, node)}
         run={run}
-        onCancel={() => onRunCancel(run)}
         onRetry={() => onRunRetry(run)}
-        onOpen={() => onRunOpen(run)}
-        onModify={() => onRunModify(run)}
-        onReply={() => onRunReply(run)}
       />
     );
   });
 }
 
-function PlanningProgressTimeline({ run, onCancel, onRetry, onOpen, onModify, onReply, refNode }) {
-  const [expanded, setExpanded] = React.useState(true);
+// The server owns the milestones. Only the movement between them is animated.
+const FLIGHT_STEPS = [
+  { label: "理解需求", detail: "梳理日期、目的地和出行偏好" },
+  { label: "发现地点", detail: "寻找适合你的景点和沿途美食" },
+  { label: "安排路线", detail: "对比地点间的距离，安排每天的游览顺序" },
+  { label: "核对细节", detail: "核对开放时间和停留时长，整理行程" },
+];
+
+function flightStage(run) {
+  return Math.max(0, ChatState.PRODUCT_STAGES.findIndex(step => step.key === run.product_stage));
+}
+
+// Decorative aircraft for the route only, separate from the FloatTrip logo.
+function FlightPlane({ size }) {
+  return <svg className="flight-plane" width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <path fill="#3494ff" d="M4 26.3a2 2 0 0 1 .1-3.7L58 5.1c1.4-.4 2.6.7 2.2 2L42.4 57.8a2 2 0 0 1-3.5.6L26 41l-5.7-8.2Z"/>
+    <path fill="#1853cf" d="m20.3 32.8 3.9 20.4 7.1-10.5L57.6 7Z"/>
+    <path fill="#9cddff" d="M20.3 32.8 58.9 5.5l-31.1 32-3.6 15.7Z"/>
+    <path fill="#2169ed" d="M27.8 37.5 60 6.2 42.4 57.8a2 2 0 0 1-3.5.6Z"/>
+  </svg>;
+}
+
+function FlightPath({ stage }) {
+  const path = "M30 111 C74 121 100 46 171 61 S258 119 291 79 C314 51 261 40 274 76 S367 91 446 22";
+  const stops = [0, 29, 70, 100];
+  return <svg className="flight-path" viewBox="0 0 480 150" fill="none" aria-hidden="true">
+    <path className="flight-ahead" d={path} stroke="#88b6e5" strokeWidth="2" strokeLinecap="round" strokeDasharray="2 7"/>
+    <path d={path} className="flight-trace" pathLength="100" stroke="#438ff7" strokeWidth="2.3"
+      strokeDasharray="100" strokeDashoffset={100 - stops[stage]} strokeLinecap="round"/>
+    {stops.map((stop, index) => <g key={stop}
+      style={{offsetPath: `path("${path}")`, offsetDistance: `${stop}%`, offsetRotate: "0deg"}}
+      className={index < stage ? "landed" : ""}>
+      <circle r="7" fill="white" stroke="#accbed" strokeWidth="1.2"/>
+      <circle className="waypoint" r="3.5" fill="#a2c6ea"/>
+    </g>)}
+    <g className="flight-pilot" style={{offsetPath: `path("${path}")`, offsetDistance: `${stops[stage]}%`, offsetRotate: "0deg"}}>
+      <circle className="flight-wave" r="22" fill="#70b9ff"/>
+      <g className="flight-float">
+        <path className="flight-wind" d="M-51 14l21-8m-10 16 13-5" stroke="#6daff9" strokeLinecap="round" strokeWidth="2"/>
+        <g transform="translate(-27 -27) rotate(17 27 27)"><FlightPlane size={54}/></g>
+      </g>
+    </g>
+  </svg>;
+}
+
+function FlightProgress({ journey }) {
+  const { stage, destination } = journey;
+  return <div className="flight-progress" role="status" aria-live="polite" aria-atomic="true">
+    <FlightPath stage={stage}/>
+    <h2>{destination ? `正在规划${destination}之旅` : stage === 0 ? "正在读你的旅行想法" : "正在规划你的行程"}</h2>
+    <p key={stage}>{FLIGHT_STEPS[stage].detail}</p>
+    <ol className="flight-stages" aria-label="行程规划进度">
+      {FLIGHT_STEPS.map((step, i) => <li key={step.label} aria-current={i === stage ? "step" : undefined}
+        className={i < stage ? "done" : ""}>
+        <span>{i < stage ? <UiIcon name="check" size={14}/> : i + 1}</span>
+        {step.label}
+      </li>)}
+    </ol>
+  </div>;
+}
+
+function TripReceipt({ plan, planId, onView, onReference, disabled }) {
+  const places = plan.days.flatMap(day => day.items).filter(item => item.type === "attraction");
+  const highlights = plan.days.map(day => day.items.find(item => item.photo));
+  const photos = [...new Set([...highlights, ...places].map(place => place?.photo).filter(Boolean))].slice(0, 3);
+  return <div className="trip-receipt">
+    {!!photos.length && <div className="receipt-photos">{photos.map(src => <StopPhoto key={src} src={src}/>)}</div>}
+    <strong>{plan.title}</strong>
+    <span>{[plan.date_range, `${places.length} 个景点`].filter(Boolean).join(" · ")}</span>
+    {plan.days.length > 1 && <div className="receipt-days">
+      {plan.days.slice(0, 3).map((day, index) => <button key={index} onClick={() => onView(index)}>
+        <b>Day {index + 1}</b><span>{day.theme || day.items.map(item => item.name).filter(Boolean).join(" · ") || day.date}</span>
+        <UiIcon name="arrow-right" size={14}/>
+      </button>)}
+    </div>}
+    <div className="receipt-actions">
+      <button onClick={() => onView()}><UiIcon name="expand" size={15}/>展开行程</button>
+      <button disabled={disabled} onClick={() => onReference({
+        itinerary_id: planId, destination: plan.destination, duration_days: plan.days.length,
+        start_date: plan._raw.start_date, end_date: plan._raw.end_date, version: plan._raw.version,
+      })}><UiIcon name="edit" size={15}/>调整行程</button>
+    </div>
+  </div>;
+}
+
+function PlanningProgressTimeline({ run, onRetry, refNode }) {
+  const [expanded, setExpanded] = React.useState(false);
   const [now, setNow] = React.useState(Date.now());
-  const [busy, setBusy] = React.useState("");
-  const active = ["queued", "running", "waiting_user"].includes(run.status);
+  const [busy, setBusy] = React.useState(false);
   const ticking = ["queued", "running"].includes(run.status);
   React.useEffect(() => {
-    if (!ticking) return undefined;
-    setNow(Date.now());
+    if (!ticking) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [ticking, run.id]);
   const duration = ChatState.formatRunDuration(ChatState.runElapsedSeconds(run, now));
-  const stageIndex = run.status === "succeeded" ? JOURNEY_STEPS.length
-    : Math.max(0, Number(run.journey_step_index ?? 0));
-  const stateTitle = run.status === "succeeded" ? `深度思考完成${duration ? ` · ${duration}` : ""}`
-    : run.status === "waiting_user" ? (run.kind === "chat" ? "还需要你补充一点信息" : "规划需要你补充信息")
+  const stage = flightStage(run);
+  const complete = run.status === "succeeded";
+  const title = complete ? "规划完成"
+    : run.status === "waiting_user" ? "请补充出行信息"
     : run.status === "failed" ? "这次规划暂未完成"
     : run.status === "cancelled" ? "规划已停止"
-    : `正在深度思考…${duration ? ` ${duration}` : ""}`;
-  const steps = JOURNEY_STEPS.map((step, index) => ({
-    ...step,
-    status: run.status === "succeeded" || index < stageIndex ? "done"
-      : active && index === stageIndex ? "active" : "pending",
-  }));
-  const action = async (name, callback) => {
-    if (busy) return;
-    setBusy(name);
-    try { await callback(); } finally { setBusy(""); }
-  };
-  return <section ref={refNode} tabIndex={-1} data-run-id={run.id} className={`planning-thought status-${run.status}`} aria-live="polite">
-    <button className="planning-thought-head" onClick={() => setExpanded(value => !value)} aria-expanded={expanded}>
-      <span><i className={ticking ? "is-active" : ""} aria-hidden="true" />{stateTitle}</span><b aria-hidden="true"><UiIcon name={expanded ? "chevron-up" : "chevron-down"} size={16} /></b>
+    : FLIGHT_STEPS[stage].label;
+  return <section ref={refNode} tabIndex={-1} data-run-id={run.id} className={`planning-thought status-${run.status}`}>
+    <button className="flight-status" onClick={() => setExpanded(value => !value)} aria-expanded={expanded}>
+      {complete ? <UiIcon name="check" size={16}/> : ticking ? <i/> : <UiIcon name="alert" size={16}/>}
+      <strong aria-live="polite">{title}</strong>
+      {duration && <span>{duration}</span>}
+      <UiIcon name={expanded ? "chevron-up" : "chevron-down"} size={15}/>
     </button>
+    {ticking && <div className="flight-mini"><FlightPath stage={stage}/></div>}
+    {expanded && run.status !== "waiting_user" && <ol className="flight-log" aria-label="规划进度">
+      {FLIGHT_STEPS.map((step, index) => <li key={step.label} aria-current={ticking && stage === index ? "step" : undefined}>
+        {complete || index < stage ? <UiIcon name="check" size={14}/> : <span>{index + 1}</span>}
+        {step.detail}
+      </li>)}
+    </ol>}
     {run.status === "failed" && run.error_public?.message && <p className="planning-thought-question" role="alert">{run.error_public.message}</p>}
-    {run.status === "waiting_user" && <p className="planning-thought-reply-hint">请在输入框上方的补充卡片中填写</p>}
-    {expanded && run.status !== "waiting_user" && (run.kind !== "chat" || run.journey_step_index !== undefined) && <div className="planning-thought-steps" aria-label="规划进度">
-      {steps.map((step, index) => <div key={step.key} className={`planning-thought-step ${step.status}`}>
-        <i aria-hidden="true">{step.status === "done" ? <UiIcon name="check" size={11} strokeWidth={2.5} /> : step.status === "active" ? "•" : ""}</i>
-        <div><strong>{step.label}</strong><small>{step.status === "active" && run.latest_progress_label ? run.latest_progress_label : step.status === "done" ? (step.doneDetail || "已完成") : step.detail}</small></div>
-        {index < steps.length - 1 && <em aria-hidden="true" />}
-      </div>)}
-    </div>}
-    {active && run.status !== "waiting_user" && <button className="planning-thought-text-action" disabled={!!busy} onClick={() => action("cancel", onCancel)}>{busy === "cancel" ? "正在停止…" : "停止规划"}</button>}
-    {["failed", "cancelled"].includes(run.status) && <button className="planning-thought-action" disabled={!!busy} onClick={() => action("retry", onRetry)}>{busy === "retry" ? "正在重试…" : "使用原需求再试一次"}</button>}
+    {["failed", "cancelled"].includes(run.status) && <button className="planning-thought-action" disabled={busy} onClick={async () => {
+      setBusy(true);
+      try { await onRetry(); } finally { setBusy(false); }
+    }}>{busy ? "正在重试…" : "使用原需求再试一次"}</button>}
   </section>;
 }
 
@@ -1265,6 +1361,7 @@ function itemDuration(item) {
   const [eh, em] = item.end.split(":").map(Number);
   const minutes = (eh * 60 + em) - (sh * 60 + sm);
   if (!(minutes > 0)) return `${item.start}–${item.end}`;
+  if (minutes < 60) return `${minutes} 分钟`;
   if (minutes % 60 === 0) return `${minutes / 60} 小时`;
   return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
 }
@@ -2522,11 +2619,127 @@ function DashboardPlanCard({ trip, onOpen }) {
   </button>;
 }
 
-function DashboardPage({ currentUsername, onStart, onFocusComposer, onDraftChange, onOpenPlan, onOpenWorkspace }) {
+const landscapes = [
+  ["brienz", "瑞士 · 布里恩茨湖"],
+  ["huangpu", "中国 · 上海外滩"],
+  ["westlake", "中国 · 杭州西湖"],
+];
+
+const travelIdeas = [
+  ["forest", "山林漫步", "杭州", "去杭州走九溪烟树和龙井村，想在山林里散步、喝茶。"],
+  ["shanghai", "城市漫游", "上海", "去上海看外滩夜景，沿着梧桐街区慢慢走，逛建筑和咖啡店。"],
+  ["beach", "海边度假", "三亚", "在三亚看海和日落，想找人少的沙滩，行程轻松一点。"],
+  ["wall", "古都寻迹", "北京", "去北京游长城、逛故宫，想多了解历史和古建筑。"],
+  ["stars", "星空之旅", "丽江", "在丽江看雪山，想找适合拍星空的地方。"],
+  ["lanterns", "烟火夜市", "成都", "去成都逛夜市和老街，尝尝地道川菜和小吃。"],
+  ["hike", "山野徒步", "黄山", "去黄山徒步看日出，安排适合新手的路线。"],
+  ["surf", "逐浪看海", "万宁", "去万宁学冲浪，探索沿海公路和海边小店。"],
+];
+
+function TravelVista({ children }) {
+  const [scene, setScene] = React.useState(0);
+  const backdropRef = React.useRef(null);
+  const swipe = React.useRef(null);
+  const step = direction => setScene(value => (value + direction + landscapes.length) % landscapes.length);
+  const reset = () => { backdropRef.current.style.transform = ""; };
+  const drift = event => {
+    if (event.pointerType !== "mouse" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width - .5;
+    const y = (event.clientY - rect.top) / rect.height - .5;
+    backdropRef.current.style.transform = `translate3d(${-10 * x}px,${-6 * y}px,0)`;
+  };
+  const startSwipe = event => {
+    swipe.current = event.touches.length === 1 && !event.target.closest(".dashboard-composer, button")
+      ? event.touches[0] : null;
+  };
+  const endSwipe = event => {
+    const origin = swipe.current;
+    swipe.current = null;
+    if (!origin) return;
+    const dx = event.changedTouches[0].clientX - origin.clientX;
+    const dy = event.changedTouches[0].clientY - origin.clientY;
+    if (Math.abs(dx) > Math.max(52, Math.abs(dy) * 2)) step(dx < 0 ? 1 : -1);
+  };
+
+  return <section className="vista" aria-labelledby="dashboard-title"
+    onPointerMove={drift} onPointerLeave={reset}
+    onTouchStart={startSwipe} onTouchEnd={endSwipe}>
+    <div className="vista-landscape" ref={backdropRef} aria-hidden="true">
+      {landscapes.map(([id], index) => (
+        <img key={id} className={`vista-image scene-${id}${index === scene ? " current" : ""}`}
+          src={`/assets/escape/${id}.webp`} alt="" draggable={false}/>
+      ))}
+    </div>
+    <div className="vista-body">
+      <h1 id="dashboard-title" aria-label="下一站，去哪里？">下一站，<span>去哪里<svg viewBox="0 0 192 17" aria-hidden="true">
+        <path pathLength="1" d="M3 14Q81 -2 187 7" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round"/>
+      </svg></span>？</h1>
+      <p>说说你的旅行想法，让途见 AI 为你规划每一天</p>
+      {children}
+    </div>
+    <div className="vista-caption">
+      <span aria-live="polite"><UiIcon name="location" size={16}/>{landscapes[scene][1]}</span>
+      <div className="vista-controls" role="group" aria-label="切换风景">
+        <button aria-label="上一张" onClick={() => step(-1)}><UiIcon name="chevron-down" size={18}/></button>
+        <div className="vista-dots">
+          {landscapes.map(([id,name], index) =>
+            <button key={id} aria-label={name} aria-pressed={index === scene} onClick={() => setScene(index)}/>)}
+        </div>
+        <button aria-label="下一张" onClick={() => step(1)}><UiIcon name="chevron-down" size={18}/></button>
+      </div>
+    </div>
+  </section>;
+}
+
+function TripOption({ label, icon, options, value, onChange }) {
+  return <label className="trip-option" data-filled={!!value}>
+    <UiIcon name={icon} size={17} strokeWidth={1.8}/>
+    {value || label}<UiIcon name="chevron-down" size={14}/>
+    <select aria-label={label} value={value} onChange={e => onChange(e.target.value)}>
+      <option value="">{label}不限</option>
+      {options.map(option => <option key={option}>{option}</option>)}
+    </select>
+  </label>;
+}
+
+const inputModes = [
+  {id:"plan", label:"规划旅行", icon:"sparkle"},
+  {id:"parse", label:"解析攻略", icon:"guide"},
+];
+
+function PlanningTabs({ mode, onChange }) {
+  const switchTab = event => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const next = event.currentTarget.querySelector('[aria-selected="false"]');
+    next.focus();
+    next.click();
+  };
+  return <div className="dashboard-mode-tabs" role="tablist" aria-label="输入模式"
+    onKeyDown={switchTab} data-mode={mode}>
+    {inputModes.map(({id,label,icon}) => (
+      <button key={id} role="tab" aria-selected={mode === id} tabIndex={mode === id ? 0 : -1}
+        aria-controls="trip-prompt" onClick={() => onChange(id)}>
+        <UiIcon name={icon} size={18}/>{label}
+      </button>
+    ))}
+  </div>;
+}
+
+function DashboardPage({ currentUsername, onStart, onFocusComposer, onOpenPlan, onOpenWorkspace }) {
   const [draft, setDraft] = React.useState("");
   const composerRef = React.useRef(null);
-  const updateDraft = value => { setDraft(value); onDraftChange?.(value); };
-  const chooseCity = city => { updateDraft(`${city}，`); composerRef.current?.focus(); };
+  const [batch, setBatch] = React.useState(0);
+  const [days, setDays] = React.useState("");
+  const [company, setCompany] = React.useState("");
+  const [pace, setPace] = React.useState("");
+  const inspire = text => {
+    setMode("plan");
+    setDraft(text);
+    composerRef.current?.focus({preventScroll:true});
+    window.scrollTo({top:0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+  };
   const [mode, setMode] = React.useState("plan");
   const [plans, setPlans] = React.useState([]);
   const [loadingPlans, setLoadingPlans] = React.useState(false);
@@ -2534,7 +2747,7 @@ function DashboardPage({ currentUsername, onStart, onFocusComposer, onDraftChang
   const [loadingMorePlans, setLoadingMorePlans] = React.useState(false);
   const [plansError, setPlansError] = React.useState("");
   const plansSentinelRef = React.useRef(null);
-  const cities = ["北京", "上海", "南京", "苏州", "广州", "杭州", "成都", "重庆"];
+
 
   const loadPlans = React.useCallback(async (cursor = null) => {
     if (!currentUsername || (cursor && loadingMorePlans)) return;
@@ -2573,33 +2786,63 @@ function DashboardPage({ currentUsername, onStart, onFocusComposer, onDraftChang
     return () => observer.disconnect();
   }, [plansCursor, loadingMorePlans, loadPlans, plans.length]);
 
-  const begin = (text = draft) => {
-    const prompt = text.trim();
-    if (prompt) onStart?.(mode === "parse" ? `请解析以下旅行攻略，整理成可执行行程：\n${prompt}` : prompt);
+  const begin = () => {
+    if (!draft.trim()) return composerRef.current?.focus();
+    const preferences = [days, company, pace].filter(Boolean).join("，");
+    const prefix = mode === "parse" ? "请解析以下旅行攻略，整理成可执行行程：\n" : "";
+    onStart?.(prefix + draft.trim() + (preferences ? "\n出行偏好：" + preferences : ""));
   };
 
-  return <main className="dashboard-page page-fade">
-    <section className="dashboard-hero" aria-labelledby="dashboard-title">
-
-      <div className="dashboard-hero-copy">
-
-        <h1 id="dashboard-title">让下一段旅程，<br className="mobile-title-break" />清晰起来。</h1>
-        <p>想去哪里，想怎么过。说说看，我们一起安排。</p>
-
-      </div>
+  return <main className="escape-home">
+    <TravelVista>
       <div className="dashboard-composer">
-
-        <div className="dashboard-mode-tabs" role="tablist" aria-label="输入模式">{[{id:"plan",label:"计划旅行",icon:"map"},{id:"parse",label:"解析攻略",icon:"edit"}].map(item => <button key={item.id} role="tab" aria-selected={mode === item.id} tabIndex={mode === item.id ? 0 : -1} onClick={() => setMode(item.id)} onKeyDown={event => { if (["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); setMode(mode === "plan" ? "parse" : "plan"); event.currentTarget.parentElement.querySelector('[aria-selected="false"]')?.focus(); } }}><UiIcon name={item.icon} size={16} />{item.label}</button>)}</div>
-        <textarea ref={composerRef} value={draft} onChange={event => updateDraft(event.target.value)}
-          aria-label="描述旅行想法" placeholder={mode === "parse" ? "粘贴你收藏的攻略文字或旅行安排，整理成一份清晰的行程。" : "比如，去南京待三天。想逛博物馆、走走老街，也留一点发呆的时间。"}
-          onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); begin(); } }} />
-        <div className="dashboard-composer-foot"><span>目的地、时间、偏好，慢慢聊</span><button className="dashboard-send" disabled={!draft.trim()} onClick={() => begin()} aria-label="开始旅行规划">开始规划 <UiIcon name="arrow-right" size={17} /></button></div>
-
+        <PlanningTabs mode={mode} onChange={setMode}/>
+        <div className="prompt-surface" id="trip-prompt" role="tabpanel" aria-label={mode === "parse" ? "解析攻略" : "规划旅行"}>
+          <textarea ref={composerRef} value={draft} onChange={event => setDraft(event.target.value)}
+            aria-label="描述旅行想法"
+            placeholder={mode === "parse" ? "粘贴收藏的攻略或旅行笔记，整理成一份逐日行程…" : "比如，去大理玩 3 天，骑行洱海，逛逛古城，节奏慢一点…"}
+            onKeyDown={event => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                begin();
+              }
+            }}/>
+          <div className="dashboard-composer-foot">
+            <div className="trip-options">
+              <TripOption label="出行天数" icon="calendar" options={Array.from({length:14}, (_,i) => (i+1)+"天")} value={days} onChange={setDays}/>
+              <TripOption label="同行人" icon="travelers" options={["独自旅行","情侣出游","朋友同行","亲子旅行","全家出游"]} value={company} onChange={setCompany}/>
+              <TripOption label="旅行节奏" icon="sliders" options={["悠闲慢游","适中节奏","紧凑打卡"]} value={pace} onChange={setPace}/>
+            </div>
+            <button className="dashboard-send" onClick={begin} aria-label="开始旅行规划">
+              {mode === "plan" ? "开始规划" : "开始解析"}<UiIcon name="arrow-right" size={19}/>
+            </button>
+          </div>
+        </div>
       </div>
-    </section>
-    <section className="dashboard-cities" aria-label="目的地灵感"><strong>还没想好去哪？</strong><div>{cities.map(city => <button key={city} onClick={() => chooseCity(city)}>{city}<UiIcon name="arrow-up-right" size={13} /></button>)}</div></section>
-    <section className="dashboard-plans" aria-labelledby="dashboard-plans-title">
-      <div className="dashboard-section-head"><div><h2 id="dashboard-plans-title">我的计划</h2></div><button onClick={onOpenWorkspace}>进入旅行工作区 <UiIcon name="arrow-right" size={15} /></button></div>
+    </TravelVista>
+    <div className="escape-content">
+      <section id="ideas" aria-labelledby="ideas-title">
+        <div className="idea-head">
+          <h2 id="ideas-title"><UiIcon name="compass" size={26} strokeWidth={1.8}/>旅行灵感</h2>
+          <button onClick={() => setBatch(batch ? 0 : 4)}><UiIcon name="refresh" size={16}/>换一批</button>
+        </div>
+        <div className="idea-grid">
+          {travelIdeas.slice(batch,batch+4).map(([id,title,city,prompt],i) => (
+            <button key={id} onClick={() => inspire(prompt)} style={{"--order":i}}>
+              <img src={`/assets/escape/${id}.jpg`} alt=""/>
+              <i><UiIcon name="arrow-up-right" size={19}/></i>
+              <strong>{title}</strong><span><UiIcon name="location" size={15}/>{city}</span>
+            </button>
+          ))}
+        </div>
+        <div className="popular-cities">
+          <strong>热门目的地</strong>
+          {["北京", "上海", "南京", "苏州", "广州", "杭州", "成都", "重庆"].map(city =>
+            <button key={city} onClick={() => inspire(city + "，")}>{city}</button>)}
+        </div>
+      </section>
+    <section className="dashboard-plans" id="plans" aria-labelledby="dashboard-plans-title">
+      <div className="dashboard-section-head"><div><h2 id="dashboard-plans-title"><UiIcon name="suitcase" size={26} strokeWidth={1.8}/>我的计划</h2></div><button onClick={onOpenWorkspace}>进入旅行工作区 <UiIcon name="arrow-right" size={15} /></button></div>
       {!currentUsername && <div className="dashboard-plan-empty"><BrandMark size={44} decorative /><div><strong>给下一段旅程，留一个位置。</strong><p>登录后，在这里回看和继续编辑每一段旅行。</p></div><button onClick={onOpenWorkspace}>登录，开始记录 <UiIcon name="arrow-right" size={15} /></button></div>}
       {currentUsername && loadingPlans && <div className="dashboard-plan-grid dashboard-loading">{[1, 2, 3, 4].map(item => <i key={item} />)}</div>}
       {currentUsername && !loadingPlans && !plans.length && !plansError && <div className="dashboard-plan-empty"><BrandMark size={44} decorative /><div><strong>第一段旅程，从一句话开始。</strong><p>还没有保存的行程。先说说你想去哪里吧。</p></div><button onClick={() => composerRef.current?.focus()}>写下旅行想法 <UiIcon name="arrow-right" size={15} /></button></div>}
@@ -2613,6 +2856,7 @@ function DashboardPage({ currentUsername, onStart, onFocusComposer, onDraftChang
         {!loadingMorePlans && !plansError && !plansCursor && <span>已展示全部计划</span>}
       </div>}
     </section>
+    </div>
     <footer className="dashboard-footer">途见 · 留一点时间，给路上的惊喜。</footer>
   </main>;
 }

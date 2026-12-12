@@ -2,6 +2,19 @@
 
 /* ── 途见品牌线性图标 ────────────────────────────── */
 const UI_ICON_PATHS = {
+  more: <g stroke="none" fill="currentColor"><circle cx="4.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19.5" cy="12" r="1.9"/></g>,
+  fit: <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M9 12h6m-3-3v6"/>,
+  expand: <path d="M15 4h5v5M20 4l-6 6M9 20H4v-5m0 5 6-6"/>,
+  panel: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16"/></>,
+  home: <path d="m3 10 9-7.5 9 7.5v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2Z"/>,
+  compass: <><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-2.8 6.2-6.2 2.8 2.8-6.2Z"/></>,
+  suitcase: <><rect x="2.5" y="6.5" width="19" height="14" rx="3"/><path d="M8 6.5V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1.5M8 7v13m8-13v13"/></>,
+  person: <><circle cx="12" cy="7" r="4"/><path d="M3.5 21a8.5 7 0 0 1 17 0"/></>,
+  refresh: <path d="M20.5 4v5H16m-12.5 11v-5H8M20 9A8.5 8.5 0 0 0 4.5 7.5M4 15a8.5 8.5 0 0 0 15.5 1.5"/>,
+  guide: <><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 8h6m-6 4h6m-6 4h3"/></>,
+  calendar: <><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18M8 15h2"/></>,
+  travelers: <><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 6 0 0 1 6-5h2a6 6 0 0 1 6 5v1M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/></>,
+  sliders: <><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="2.8"/><circle cx="15" cy="17" r="2.8"/></>,
   chat: <path d="M4 4h16v12H9l-5 4V4Z"/>,
   "arrow-up-right": <path d="M6 18 18 6M6 6h12v12"/>,
   plane: <><path d="M3 11.5 21 5l-2 4-6 3 4 2-2 2-5-2-3 4-2-1 1-5-3-1z"/><path d="m10 9-3-5 2-1 5 4"/></>,
@@ -85,35 +98,6 @@ function WeatherGlyph({ value, size = 26 }) {
     : <span className="weather-glyph-fallback" aria-label="天气">{glyph || "·"}</span>;
 }
 
-/* ── 旅程加载动画 ─────────────────────────────── */
-// 旅程站点：后端多个节点可映射到同一站（NODE_TO_STEP），
-// planner⇄reviewer / planner⇄time_check 多轮循环时小人只前进不后退，
-// 轮次细节由实时文案（stage label）展示。
-const JOURNEY_STEPS = [
-  { key: "weather_lookup",    label: "结合旅行偏好", detail: "正在确认需求与天气", doneDetail: "需求已确认" },
-  { key: "attraction_search", label: "检索景点池", detail: "正在寻找真实景点", doneDetail: "候选景点已备好" },
-  { key: "optimizer",         label: "编排行程", detail: "正在优化路线与节奏", doneDetail: "路线初稿已完成" },
-  { key: "reviewer",          label: "评审路线", detail: "正在检查体验与路线", doneDetail: "路线评审完成" },
-  { key: "time_check",        label: "检查开放时间、强度和冲突", detail: "正在核查安排是否可行", doneDetail: "关键冲突已核查" },
-  { key: "finalize",          label: "完善餐饮与细节", detail: "正在整理最终版本", doneDetail: "完整行程已生成" },
-];
-// 后端节点名 → 旅程站点 key
-const NODE_TO_STEP = {
-  weather_lookup:    "weather_lookup",
-  attraction_search: "attraction_search",
-  candidate_builder: "attraction_search",
-  optimizer:         "optimizer",
-  quality_gate:      "optimizer",
-  planner:           "optimizer",
-  reviewer:          "reviewer",
-  time_check:        "time_check",
-  meal_search:       "finalize",
-  meal_recommend:    "finalize",
-  spot_tips:         "finalize",
-  finalize:          "finalize",
-};
-Object.assign(window, { JOURNEY_STEPS, NODE_TO_STEP });
-
 function DayMap({ mapPoints, dayKey }) {
   const pts = mapPoints || [];
   const poly = pts.map((p) => `${p.x},${p.y}`).join(" ");
@@ -123,7 +107,7 @@ function DayMap({ mapPoints, dayKey }) {
 
   return (
     <div className="map-canvas">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" key={dayKey}>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" key={dayKey}>
         <g stroke="var(--line-2)" strokeWidth=".35">
           {[15, 30, 45, 60, 75, 90].map((v) => (
             <React.Fragment key={v}>
@@ -157,7 +141,7 @@ function DayMap({ mapPoints, dayKey }) {
             ) : (
               <g>
                 <circle cx={p.x} cy={p.y} r="3.4" fill="var(--accent)" />
-                <text x={p.x} y={p.y + 1.6} textAnchor="middle" fontSize="4.2" fontWeight="800" fill="var(--accent-ink)" fontFamily="var(--font-body)">{spotNums[i]}</text>
+                <text x={p.x} y={p.y + 1.6} textAnchor="middle" fontSize="4.2" fontWeight="800" fill="var(--accent-ink)" fontFamily="var(--font-body)">{p.spotNumber || spotNums[i]}</text>
               </g>
             )}
             <text className="map-pin-label" x={p.x} y={p.y - 5} textAnchor="middle" style={{ fontSize: "3.4px" }}>{p.label}</text>
@@ -170,6 +154,7 @@ function DayMap({ mapPoints, dayKey }) {
 
 function MapPanel({ day, dayIdx, selectedLocation, navPair, onNavClear, children, workbenchControls = false }) {
   const amapRef = React.useRef(null);
+  const viewingLeg = React.useRef(false);
   // null=尝试加载中（显示 SVG 占位） true=高德地图就绪 false=降级 SVG
   const [amapReady, setAmapReady] = React.useState(null);
   const hasGeo = (day.mapPoints || []).some(p => p.lat && p.lng);
@@ -192,14 +177,35 @@ function MapPanel({ day, dayIdx, selectedLocation, navPair, onNavClear, children
   React.useEffect(() => {
     if (amapReady !== true) return;
     if (navPair) {
+      viewingLeg.current = true;
       drawNavPairRoute(amapRef.current, navPair.from, navPair.to);
-    } else {
+    } else if (viewingLeg.current) {
+      viewingLeg.current = false;
       restoreFullRoute(amapRef.current, day.mapPoints);
     }
   }, [navPair, amapReady]); // eslint-disable-line
 
+  // Refit once the split pane finishes resizing, without interrupting a manual pan.
+  React.useEffect(() => {
+    const host = amapRef.current;
+    if (!host || !amapReady || navPair || typeof ResizeObserver === "undefined") return;
+    let timer;
+    let last = [host.clientWidth, host.clientHeight];
+    const observer = new ResizeObserver(() => {
+      if (last[0] === host.clientWidth && last[1] === host.clientHeight) return;
+      last = [host.clientWidth, host.clientHeight];
+      clearTimeout(timer);
+      if (last[0] && last[1]) timer = setTimeout(() => controlAmap(host, "fit"), 160);
+    });
+    observer.observe(host);
+    return () => { clearTimeout(timer); observer.disconnect(); };
+  }, [amapReady, navPair]);
+
   // 组件卸载时销毁地图实例
-  React.useEffect(() => () => destroyAmap(amapRef.current), []);
+  React.useEffect(() => {
+    const host = amapRef.current;
+    return () => destroyAmap(host);
+  }, [hasGeo]);
 
   return (
     <div className="map-frame">
@@ -211,7 +217,9 @@ function MapPanel({ day, dayIdx, selectedLocation, navPair, onNavClear, children
         {amapReady !== true && !navPair && <span className="mh-note">地点示意 · 相对位置</span>}
       </div>
       <div className="map-stage">
-        <DayMap mapPoints={day.mapPoints} dayKey={dayIdx} />
+        {hasGeo || !workbenchControls ? <DayMap mapPoints={day.mapPoints} dayKey={dayIdx} />
+          : <div className="no-map-points"><UiIcon name="map" size={38}/><strong>暂无地点坐标</strong>
+            <span>添加带位置的地点，就能在这里查看路线。</span></div>}
         {hasGeo && (
           <div
             ref={amapRef}
@@ -224,12 +232,14 @@ function MapPanel({ day, dayIdx, selectedLocation, navPair, onNavClear, children
             }}
           />
         )}
-        {workbenchControls && amapReady !== true && <span className="studio-map-status">{hasGeo ? "地图暂不可用 · 地点相对位置示意" : "暂无地点坐标"}</span>}
-        {workbenchControls && (
+        {workbenchControls && hasGeo && amapReady !== true && <span className="studio-map-status">
+          {amapReady === null ? "正在载入地图…" : "地图暂不可用 · 地点相对位置示意"}
+        </span>}
+        {workbenchControls && amapReady === true && (
           <div className="detail-map-controls" aria-label="地图控制">
-            <button disabled={amapReady !== true} onClick={() => controlAmap(amapRef.current, "zoom-in")} aria-label="放大地图"><UiIcon name="plus" size={18} /></button>
-            <button disabled={amapReady !== true} onClick={() => controlAmap(amapRef.current, "zoom-out")} aria-label="缩小地图"><UiIcon name="minus" size={18} /></button>
-            <button disabled={amapReady !== true} onClick={() => controlAmap(amapRef.current, "fit")} aria-label="显示完整路线"><UiIcon name="compress" size={17} /></button>
+            <button onClick={() => controlAmap(amapRef.current, "zoom-in")} aria-label="放大地图"><UiIcon name="plus" size={18} /></button>
+            <button onClick={() => controlAmap(amapRef.current, "zoom-out")} aria-label="缩小地图"><UiIcon name="minus" size={18} /></button>
+            <button onClick={() => controlAmap(amapRef.current, "fit")} aria-label="显示完整路线"><UiIcon name="fit" size={17} /></button>
           </div>
         )}
       </div>

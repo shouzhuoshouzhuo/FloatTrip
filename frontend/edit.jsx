@@ -105,9 +105,9 @@ function TimeRangeEditor({ start, end, onCommit }) {
 
   return (
     <span className={`time-edit ${bad ? "bad" : ""}`}>
-      <input type="time" value={st} onChange={(e) => setSt(e.target.value)} onBlur={commit} />
+      <input type="time" aria-label="开始时间" value={st} onChange={(e) => setSt(e.target.value)} onBlur={commit} />
       <span>–</span>
-      <input type="time" value={et} onChange={(e) => setEt(e.target.value)} onBlur={commit} />
+      <input type="time" aria-label="结束时间" value={et} onChange={(e) => setEt(e.target.value)} onBlur={commit} />
       {bad && <span className="time-edit-err">开始须早于结束</span>}
     </span>
   );

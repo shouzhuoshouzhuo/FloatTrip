@@ -1,5 +1,45 @@
 // main.jsx — App 壳：导航 / 主题 / 认证 / 路由
 
+const navigationItems = [
+  { id: "home", icon: "home", title: "首页", short: "首页" },
+  { id: "ideas", icon: "compass", title: "旅行灵感", short: "灵感" },
+  { id: "plans", icon: "suitcase", title: "我的计划", short: "计划" },
+  { id: "workspace", icon: "map", title: "旅行工作区", short: "工作区" },
+];
+
+function SiteHeader({ active, username, onNavigate, onAccount }) {
+  return (
+    <header className="topbar">
+      <button className="brand" aria-label="返回首页" onClick={() => onNavigate("home")}>
+        <span className="brand-glyph"><BrandMark size={38} decorative /></span>
+        <span className="brand-name">途见 <span>FloatTrip</span></span>
+      </button>
+      <nav className="topnav" aria-label="主导航"
+        style={{ "--current": navigationItems.findIndex(item => item.id === active) }}>
+        {navigationItems.map(({ id, title, short, icon }) => (
+          <button key={id} aria-current={id === active ? "page" : undefined} aria-label={title}
+            className={`topnav-link${id === active ? " active" : ""}`} onClick={() => onNavigate(id)}>
+            <UiIcon name={icon} size={18} strokeWidth={1.8} />
+            <span className="nav-full">{title}</span>
+            <span className="nav-short">{short}</span>
+          </button>
+        ))}
+      </nav>
+      {username ? (
+        <button className="user-chip" aria-label="打开我的旅行画像" aria-haspopup="dialog" onClick={onAccount}>
+          <span className="avatar-dot">{username.slice(-1)}</span>
+          <span className="chip-name">{username}</span>
+          <UiIcon name="chevron-down" size={14}/>
+        </button>
+      ) : (
+        <button className="user-login-btn" aria-haspopup="dialog" aria-label="登录 / 注册" onClick={onAccount}>
+          <UiIcon name="person" size={17}/><span>登录<span className="register-label"> / 注册</span></span>
+        </button>
+      )}
+    </header>
+  );
+}
+
 function App() {
   const legacyHistoryPath = window.location.pathname === "/history";
   const initialPathPage = "home";
@@ -71,11 +111,37 @@ function App() {
     return () => window.removeEventListener("auth:expired", onExpired);
   }, []);
 
-  const go = (p) => {
-    if (p !== page && navigationGuardRef.current?.() === false) return;
-    setPage(p);
-    window.scrollTo({ top: 0 });
+  const [homeSection, setHomeSection] = React.useState("home");
+  const pendingSection = React.useRef(null);
+  const navigate = id => {
+    if (id === "workspace") return openChat();
+    if (page !== "home" && navigationGuardRef.current?.() === false) return;
+    pendingSection.current = id;
+    if (page === "home") {
+      scrollHome(id, true);
+    } else {
+      setPage("home");
+    }
   };
+
+  function scrollHome(id, animate) {
+    const behavior = animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant";
+    setHomeSection(id);
+    pendingSection.current = null;
+    if (id === "home") window.scrollTo({ top: 0, behavior });
+    else document.getElementById(id)?.scrollIntoView({ block: "start", behavior });
+  }
+
+  // A jump from the workspace needs the dashboard's target to be mounted first.
+  React.useLayoutEffect(() => {
+    if (page !== "home") return;
+    scrollHome(pendingSection.current || "home", false);
+    const onScroll = () => {
+      if (window.scrollY < 1) setHomeSection("home");
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [page]);
 
   const beginRevision = (query, planId) => {
     setRevisionTrigger({
@@ -96,7 +162,6 @@ function App() {
     }
     if (workspaceTransition !== "idle") return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setPage("chat"); window.scrollTo({ top: 0 }); return; }
-    setHomePrompt(prompt || "");
     setWorkspaceTransition("home-out");
     const leaveTimer = window.setTimeout(() => {
       setPage("chat");
@@ -176,45 +241,17 @@ function App() {
     window.scrollTo({ top: 0 });
   };
 
-  const initial = authUser ? authUser.slice(-1) : "";
-
   return (
     <div className={`app-shell page-${page} workspace-transition-${workspaceTransition}`}>
-      <header className="topbar">
-        <div className="brand" role="button" tabIndex="0" aria-label="返回首页" onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go("home"); } }} onClick={() => go("home")}>
-          <div className="brand-glyph"><BrandMark size={38} decorative /></div>
-          <div>
-            <div className="brand-name">途见 <span>FloatTrip</span></div>
-            <div className="brand-sub">把旅途，慢慢展开</div>
-          </div>
-        </div>
-        <nav className="topnav">
-          <button className={`topnav-link ${page === "home" ? "active" : ""}`}
-            onClick={() => go("home")}>
-            首页
-          </button>
-          <button className={`topnav-link ${page === "chat" || page === "detail" ? "active" : ""}`}
-            onClick={openChat}>
-            旅行工作区
-          </button>
-
-        </nav>
-
-        {authUser ? (
-          <button className="user-chip" aria-label="打开我的旅行画像" aria-haspopup="dialog" onClick={() => setProfileOpen(true)}>
-            <span className="chip-name">{authUser}</span>
-            <span className="avatar-dot">{initial}</span>
-          </button>
-        ) : (
-          <button className="user-login-btn" onClick={() => requestLogin("")}>登录 / 注册</button>
-        )}
-      </header>
+      <SiteHeader active={page === "home" ? homeSection : "workspace"}
+        username={authUser} onNavigate={navigate}
+        onAccount={() => authUser ? setProfileOpen(true) : requestLogin("")} />
 
       {showAuthModal && (
         <AuthModal
           reason={authReason}
           onSuccess={onAuthSuccess}
-          onClose={() => { setShowAuthModal(false); setAuthReason(""); setPendingAuthAction(null); }}
+          onClose={() => { setShowAuthModal(false); setAuthReason(""); setPendingAuthAction(null); setHomePrompt(""); }}
         />
       )}
 
@@ -225,7 +262,6 @@ function App() {
           navigationGuardRef={navigationGuardRef} profileOpen={profileOpen}
           plan={detailPlan} planId={detailPlanId}
           onRequestModify={onRequestModify} currentUsername={authUser}
-          onBack={() => { setPage("home"); window.scrollTo({ top: 0 }); }}
           onRequestLogin={() => requestLogin("登录后继续你的旅行对话", NavigationState.chatTarget())}
           onClearPlan={() => { setDetailPlan(null); setDetailPlanId(null); }}
           initialDraft={homePrompt} onInitialDraftConsumed={() => setHomePrompt("")}
@@ -239,7 +275,6 @@ function App() {
           currentUsername={authUser}
           onStart={beginFromHome}
           onFocusComposer={() => beginFromHome("")}
-          onDraftChange={setHomePrompt}
           onOpenWorkspace={openChat}
           onOpenPlan={(planId) => getHistoryItem(planId).then(data => {
             if (data?.plan) onOpenHistoryPlan(data.plan, planId);

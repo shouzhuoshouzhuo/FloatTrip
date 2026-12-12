@@ -1,0 +1,12 @@
+{
+  "name": "floattrip-motion",
+  "private": true,
+  "scripts": {
+    "build": "node generate.mjs"
+  },
+  "devDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.549"
+  }
+}

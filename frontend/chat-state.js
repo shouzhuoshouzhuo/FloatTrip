@@ -385,6 +385,9 @@
       : state;
     const payload = event.payload || {};
     if (event.kind === "messages") {
+      // After the planner hands off a saved trip, the agent may still stream a
+      // transient draft. Only its durable completion belongs in the conversation.
+      if (next.runs[runId]?.result_itinerary_id) return next;
       const id = payload.message_id || `assistant:${runId}`;
       const current = next.messages[id] || {
         id, role: "assistant", content: "", streaming: true, related_run_id: runId,

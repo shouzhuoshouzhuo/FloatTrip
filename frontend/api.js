@@ -352,10 +352,11 @@ function drawRealRoute(AMap, inst, path) {
   const seq = inst.seq;
   const accent = cssColor("--route-color", "#2864A8");
   const fallbackLine = () => {
-    inst.map.add(new AMap.Polyline({
+    inst.fallbackLine = new AMap.Polyline({
       path, strokeColor: accent, strokeWeight: 3.5,
       strokeOpacity: 0.8, strokeStyle: "dashed", strokeDasharray: [6, 6], lineJoin: "round",
-    }));
+    });
+    inst.map.add(inst.fallbackLine);
   };
   if (!inst.driving) {
     try {
@@ -369,9 +370,9 @@ function drawRealRoute(AMap, inst, path) {
     path[0], path[path.length - 1],
     { waypoints: path.slice(1, -1) },
     (status) => {
-      if (seq !== inst.seq) { if (inst.driving) inst.driving.clear(); return; }
+      if (seq !== inst.seq) return;
       if (status !== "complete") fallbackLine();
-      inst.map.setFitView(null, false, [48, 48, 48, 48]);
+      fitRoute(inst.map);
     },
   );
 }
@@ -415,6 +416,33 @@ function markerInfoHtml(pt) {
   return parts.join("");
 }
 
+// Keep the first and last pins clear of the floating controls and place summary.
+function fitRoute(map, immediate = false) {
+  const height = map.getContainer().clientHeight;
+  const inset = Math.min(106, Math.round(height * .23));
+  map.setFitView(null, immediate, [Math.min(78, inset), inset, 54, 54]);
+}
+
+// A marker's geographic position never changes. Spread only its label, at
+// screen scale, when several stops are closer than one marker diameter.
+function arrangeMapPins(AMap, { map, pins }) {
+  const placed = [];
+  for (const pin of pins) {
+    const point = map.lngLatToContainer(pin.getPosition());
+    let dx = 0, dy = 0;
+    for (const other of placed) {
+      const x = point.x + dx - other.x, y = point.y + dy - other.y;
+      const distance = Math.hypot(x, y);
+      if (distance >= 34) continue;
+      const angle = distance ? Math.atan2(y, x) : Math.PI / 4;
+      dx += Math.cos(angle) * (34 - distance);
+      dy += Math.sin(angle) * (34 - distance);
+    }
+    placed.push({ x: point.x + dx, y: point.y + dy });
+    pin.setOffset(new AMap.Pixel(Math.round(dx) - 14, Math.round(dy) - 14));
+  }
+}
+
 async function initAmapForDay(container, points) {
   // container: DOM element; points: [{lat, lng, kind, label, name, info}]
   let AMap;
@@ -429,14 +457,19 @@ async function initAmapForDay(container, points) {
         map: new AMap.Map(container, { zoom: 13, viewMode: "2D" }),
         infoWindow: new AMap.InfoWindow({ offset: new AMap.Pixel(0, -34), autoMove: true }),
         driving: null,
+        pins: [],
         seq: 0,
       };
+      inst.map.on("zoomend", () => arrangeMapPins(AMap, inst));
       _amapByContainer.set(container, inst);
     }
     inst.seq += 1;
     const { map, infoWindow } = inst;
     if (inst.driving) inst.driving.clear();
+    inst.pins = [];
     map.clearMap();
+    inst.fallbackLine = null;
+    inst.walkPolyline = null;
     infoWindow.close();
 
     const accent = cssColor("--route-color", "#2864A8");
@@ -446,22 +479,24 @@ async function initAmapForDay(container, points) {
     pts.forEach((pt, i) => {
       const pos = [pt.lng, pt.lat];
       const isMeal = pt.kind === "meal";
-      if (!isMeal) path.push(pos);  // 路线只连景点
+      if (!isMeal) { path.push(pos); spotNo += 1; }  // 路线只连景点
       const content = `<div style="width:28px;height:28px;display:grid;place-items:center;
         border-radius:${isMeal ? "7px" : "50%"};
         background:${isMeal ? second : accent};
         color:${isMeal ? "#151A20" : "#FFFFFF"};font-size:${isMeal ? "14px" : "12.5px"};font-weight:800;border:2px solid #FFFFFF;
         box-shadow:0 2px 8px rgba(0,0,0,.3);${isMeal ? "transform:rotate(45deg);" : ""}">
-        <span style="${isMeal ? "transform:rotate(-45deg);display:grid;place-items:center;" : ""}">${isMeal ? _mapIconSvg("utensils", 15, 0) : ++spotNo}</span></div>`;
+        <span style="${isMeal ? "transform:rotate(-45deg);display:grid;place-items:center;" : ""}">${isMeal ? _mapIconSvg("utensils", 15, 0) : pt.spotNumber || spotNo}</span></div>`;
       const marker = new AMap.Marker({ position: pos, content, offset: new AMap.Pixel(-14, -14), zIndex: 100 + i });
       marker.on("click", () => {
         infoWindow.setContent(markerInfoHtml(pt));
         infoWindow.open(map, pos);
       });
+      inst.pins.push(marker);
       map.add(marker);
     });
 
-    map.setFitView(null, false, [48, 48, 48, 48]);
+    fitRoute(map, true);
+    arrangeMapPins(AMap, inst);
     if (path.length >= 2) drawRealRoute(AMap, inst, path);
     return true;
   } catch { return false; }
@@ -487,7 +522,7 @@ function controlAmap(container, action) {
   try {
     if (action === "zoom-in") inst.map.setZoom(Math.min(20, inst.map.getZoom() + 1));
     else if (action === "zoom-out") inst.map.setZoom(Math.max(3, inst.map.getZoom() - 1));
-    else if (action === "fit") inst.map.setFitView(null, false, [48, 48, 48, 48]);
+    else if (action === "fit") fitRoute(inst.map);
     else return false;
     return true;
   } catch { return false; }
@@ -557,6 +592,7 @@ async function drawNavPairRoute(container, from, to) {
   inst.seq += 1;
   const seq = inst.seq;
   if (inst.driving) inst.driving.clear();
+  if (inst.fallbackLine) { inst.map.remove(inst.fallbackLine); inst.fallbackLine = null; }
   // 清除上一次的步行折线
   if (inst.walkPolyline) { inst.map.remove(inst.walkPolyline); inst.walkPolyline = null; }
 
@@ -579,7 +615,7 @@ async function drawNavPairRoute(container, from, to) {
       lineJoin: "round", lineCap: "round",
     });
     inst.map.add(inst.walkPolyline);
-    inst.map.setFitView(null, false, [48, 48, 48, 48]);
+    inst.map.setFitView([inst.walkPolyline], false, [70, 86, 44, 44]);
   };
 
   // 调用后端步行路线接口（高德 REST API，不依赖 JS SDK 权限）
@@ -610,10 +646,12 @@ async function restoreFullRoute(container, mapPoints) {
   inst.seq += 1;
   if (inst.driving) inst.driving.clear();
   if (inst.walking) inst.walking.clear();
+  if (inst.fallbackLine) { inst.map.remove(inst.fallbackLine); inst.fallbackLine = null; }
   if (inst.walkPolyline) { inst.map.remove(inst.walkPolyline); inst.walkPolyline = null; }
   const path = (mapPoints || [])
     .filter(p => p.kind !== "meal" && p.lat && p.lng)
     .map(p => [p.lng, p.lat]);
+  fitRoute(inst.map);
   if (path.length >= 2) drawRealRoute(AMap, inst, path);
   return true;
 }
@@ -658,7 +696,7 @@ function adaptWeather(forecast, startDate, daysCount) {
 
 // 把后端 location {lat, lng} 批量映射到 SVG 坐标 (0–100)
 function projectPoints(timeline) {
-  const locs = timeline.filter(it => it.location?.lat && it.location?.lng);
+  const locs = timeline.filter(it => it.name && it.location?.lat && it.location?.lng);
   if (!locs.length) return {};
   const lats = locs.map(it => it.location.lat);
   const lngs = locs.map(it => it.location.lng);
@@ -670,8 +708,8 @@ function projectPoints(timeline) {
   locs.forEach(it => {
     const name = it.name;
     map[name] = {
-      x: 10 + ((it.location.lng - minLng) / rangeX) * 80,
-      y: 85 - ((it.location.lat - minLat) / rangeY) * 70,
+      x: minLng === maxLng ? 50 : 14 + ((it.location.lng - minLng) / rangeX) * 72,
+      y: minLat === maxLat ? 50 : 81 - ((it.location.lat - minLat) / rangeY) * 63,
       lat: it.location.lat,
       lng: it.location.lng,
       kind: it.type === "attraction" ? "attraction" : "meal",
@@ -679,6 +717,11 @@ function projectPoints(timeline) {
     };
   });
   return map;
+}
+
+function placePhoto(url) {
+  if (typeof url !== "string" || !url) return null;
+  return url.replace(/^http:\/\/store\.is\.autonavi\.com\//, "https://store.is.autonavi.com/");
 }
 
 // 将后端 final_plan 转换为 UI 所需格式
@@ -714,7 +757,9 @@ function adaptPlan(backendPlan, username) {
       const s = backendPlan.start_date.replace(/-/g, ".").slice(5);
       const e = backendPlan.end_date.replace(/-/g, ".").slice(5);
       const year = backendPlan.start_date.slice(0, 4);
-      return `${year}.${s} — ${e}`;
+      if (backendPlan.start_date === backendPlan.end_date) return `${year}.${s}`;
+      const end = backendPlan.end_date.startsWith(year) ? e : backendPlan.end_date.replace(/-/g, ".");
+      return `${year}.${s} — ${end}`;
     }
     return "";
   })();
@@ -742,7 +787,7 @@ function adaptPlan(backendPlan, username) {
           period: it.period,
           rating: it.rating,
           open: it.open_time,
-          photo: it.photo || null,
+          photo: placePhoto(it.photo),
           note: it.tip || null,  // spot_tips Agent 生成的游玩注意事项
           location: it.location || null,
           address: it.address || null,
@@ -754,13 +799,15 @@ function adaptPlan(backendPlan, username) {
         return {
           ...base,
           type: it.type,
+          start: it.start_time,
+          end: it.end_time,
           name: it.name,
           rating: it.rating,
           cost: it.cost,
           addr: it.address,
           reason: it.reason,
           no_restaurant: it.no_restaurant || !it.name,
-          photo: it.photo || null,
+          photo: placePhoto(it.photo),
           location: it.location || null,
           tel: it.tel || null,
           open: it.open_time || null,
@@ -770,10 +817,11 @@ function adaptPlan(backendPlan, username) {
     });
 
     // 地图点（info 供高德地图标记弹窗展示详情）
+    let spotNumber = 0;
     const mapPoints = timeline
-      .filter(it => it.name && projMap[it.name])
       .map(it => ({
         ...projMap[it.name],
+        spotNumber: it.type === "attraction" ? ++spotNumber : null,
         name: it.name,
         info: {
           type: it.type,
@@ -784,9 +832,9 @@ function adaptPlan(backendPlan, username) {
           cost: it.cost,
           addr: it.address,
           reason: it.reason,
-          photo: it.photo || null,
+          photo: placePhoto(it.photo),
         },
-      }));
+      })).filter(point => point.lat && point.lng);
 
     let dateLabel = d.date || `Day ${i + 1}`;
     if (backendPlan.start_date) {

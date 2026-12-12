@@ -1,39 +1,59 @@
 // detail-redesign.jsx — 行程详情 redesign（真实行程 / 高德地图 / AI 会话）
 
+function StopPhoto({ src }) {
+  const [failed, setFailed] = React.useState(false);
+  if (!src || failed) return null;
+  return <img className="stop-photo" src={src} alt="" loading="lazy" decoding="async"
+    referrerPolicy="no-referrer" onError={() => setFailed(true)}/>;
+}
+
 function RedesignTimeline({ items, selectedIndex, onSelect, onNav, activeNavKey, tipStatus }) {
-  return <div className="rd-timeline">
-    <i className="rd-timeline-line" aria-hidden="true" />
+  let spotNumber = 0;
+  return <div className="stops-list">
     {(items || []).map((item, index) => {
       const next = items[index + 1];
-      const navKey = next ? `redesign:${index}` : null;
+      const navKey = `redesign:${index}`;
       const isMeal = item.type !== "attraction";
+      const name = item.name || (isMeal ? "就近用餐" : "待安排地点");
       const note = item.note || item.reason || item.address || item.addr
-        || (["queued", "running"].includes(tipStatus)
-          ? "途见正在整理这处地点的旅行贴士…"
-          : "已同步到当前路线，点开地图标记可查看详情。");
-      const duration = itemDuration(item);
-      const warning = `${note}。${item.open || ""}`.split(/(?<=[。！？；])/).filter(sentence => /闭馆|关闭|暂停|不可|禁止|危险|冲突|未预约|停止入场/.test(sentence)).join("");
+        || (["queued", "running"].includes(tipStatus) ? "正在整理游玩贴士…" : "");
+      const warning = [note, item.open].filter(Boolean).flatMap(text => String(text).split(/(?<=[。！？；])/))
+        .filter(sentence => /闭馆|关闭|暂停|不可|禁止|危险|冲突|未预约|停止入场/.test(sentence)).join("");
       const summary = String(note).split(/[。！？\n]/)[0];
-      return <React.Fragment key={`${item.name || item.type}-${index}`}>
-        <article className={`rd-stop${selectedIndex === index ? " is-selected" : ""}`} tabIndex="0" role="button" aria-label={`查看${item.name || "地点"}`} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(index); } }} onClick={() => onSelect(index)}>
-          <time><strong>{item.start || (item.type === "lunch" ? "午餐" : item.type === "dinner" ? "晚餐" : "待定")}</strong><span>{index === 0 ? "出发" : "之后"}</span></time>
-          <span className={`rd-stop-node${isMeal ? " is-meal" : ""}`}><UiIcon name={isMeal ? "utensils" : "location"} size={14} /></span>
-          <div className="rd-stop-card">
-            <span className={`rd-stop-icon ${isMeal ? "ochre" : index % 3 === 0 ? "terracotta" : index % 3 === 1 ? "sage" : "ink"}`}><UiIcon name={isMeal ? "utensils" : index % 2 ? "map" : "location"} size={17} /></span>
-            <div className="rd-stop-copy">
-              <div className="rd-stop-meta"><span>{isMeal ? "本地风味" : "人文漫游"}</span><small>建议停留 {duration}</small></div>
-              <h4>{item.name || "待安排地点"}</h4><p className="sl-stop-summary">{summary}</p>{warning && <p className="sl-stop-warning"><UiIcon name="alert" size={12} />{warning}</p>}
+      const canNavigate = next?.location && item.location;
+      const transport = next?.dist != null ? `${next.dist} km` : "";
+      const meal = item.type === "lunch" ? "午餐" : "晚餐";
+      const time = [item.start,item.end].filter(Boolean).join(" – ");
+      const selected = selectedIndex === index;
 
-            </div><UiIcon className="rd-stop-chevron" name="arrow-right" size={16} />
-          </div>
-        </article>
-        {next && <div className="rd-transfer"><button className={activeNavKey === navKey ? "active" : ""} disabled={!item.location || !next.location} onClick={() => {
-          if (!item.location || !next.location) return;
-          onNav(activeNavKey === navKey ? null : navKey, { from: item.location, to: next.location });
-        }}><UiIcon name="navigation" size={13} />前往下一站 <span>{next.dist ? `${next.dist} km` : "查看路线"}</span></button></div>}
+      return <React.Fragment key={`${name}-${index}`}>
+        <button className={`rd-stop${selected ? " is-selected" : ""}`} aria-label={`查看${name}`}
+          aria-current={selected ? "step" : undefined} onClick={() => onSelect(index)}>
+          <span className="rd-stop-card">
+            <span className="stop-info">
+              <span className="stop-schedule">
+                <span className={`stop-number${isMeal ? " meal" : ""}`}>
+                  {isMeal ? <UiIcon name="utensils" size={14}/> : ++spotNumber}
+                </span>
+                {time && <span>{time}</span>}
+                {isMeal ? <small>{meal}</small> : item.start && item.end && <small>{itemDuration(item)}</small>}
+              </span>
+              <strong>{name}</strong>
+              {summary && !warning.includes(summary) && <span className="stop-summary">{summary}</span>}
+            </span>
+            <StopPhoto key={item.photo} src={item.photo}/>
+            {warning && <span className="stop-warning"><UiIcon name="alert" size={14}/>{warning}</span>}
+          </span>
+        </button>
+        {next && (canNavigate || transport) && <div className="stop-connection">
+          {canNavigate ? <button aria-pressed={activeNavKey === navKey} onClick={() =>
+            onNav(activeNavKey === navKey ? null : navKey, { from: item.location, to: next.location })}>
+            <UiIcon name="navigation" size={14}/>{transport}
+            <span>{activeNavKey === navKey ? "返回全程" : "查看路线"}</span>
+          </button> : <span>{transport}</span>}
+        </div>}
       </React.Fragment>;
     })}
-    <div className="rd-route-end"><span><UiIcon name="check" size={14} /></span><div><strong>今天的最后一站</strong><small>把夜晚留给你自己</small></div></div>
   </div>;
 }
 
@@ -162,7 +182,38 @@ function StudioPlanNotes({ plan, planId, onNotice }) {
   </section>;
 }
 
-function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, currentUsername, onBack, onPlanChange, initialDraft, onInitialDraftConsumed, revisionTrigger, onRevisionConsumed, onRequestLogin, onClearPlan, navigationGuardRef, profileOpen = false }) {
+function JourneyPreview({ journey, hasPlan }) {
+  // Let the itinerary render underneath the last frame instead of fading through white.
+  const [lastFlight, setLastFlight] = React.useState(null);
+  React.useLayoutEffect(() => {
+    if (!hasPlan) setLastFlight(journey);
+    else if (lastFlight) {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        setLastFlight(null);
+        return;
+      }
+      const timer = window.setTimeout(() => setLastFlight(null), 620);
+      return () => window.clearTimeout(timer);
+    }
+  }, [hasPlan, journey, lastFlight]);
+  const flight = hasPlan ? lastFlight : journey;
+  if (hasPlan && !flight) return null;
+  return <div aria-hidden={hasPlan} className={`studio-detail-empty${flight ? " is-planning" : ""}${hasPlan ? " is-leaving" : ""}`}>
+    {flight ? <FlightProgress key={flight.id} journey={flight}/> : <>
+      <div className="preview-route" aria-hidden="true">
+        <svg viewBox="0 0 244 68" fill="none">
+          <circle cx="11" cy="50" r="5" fill="#3781ed"/>
+          <path d="M11 50C73 65 144 25 113 12C84 0 80 91 205 22" stroke="#4b91ef" strokeWidth="2" strokeDasharray="4 6" strokeLinecap="round"/>
+        </svg>
+        <FlightPlane size={40}/>
+      </div>
+      <h2>行程预览</h2>
+      <p>在对话中确认出行需求后，<br/>就可以在这里查看每天的安排和路线地图。</p>
+    </>}
+  </div>;
+}
+
+function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, currentUsername, onPlanChange, initialDraft, onInitialDraftConsumed, revisionTrigger, onRevisionConsumed, onRequestLogin, onClearPlan, navigationGuardRef, profileOpen = false }) {
   const emptyPlan = { days: [], weather: [], badges: [], destination: "下一段旅程", username: currentUsername };
   const [plan, setPlan] = React.useState(planProp || emptyPlan);
   const [planId, setPlanId] = React.useState(planIdProp);
@@ -172,7 +223,8 @@ function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, c
   const [activeNavPair, setActiveNavPair] = React.useState(null);
   const [mobilePane, setMobilePane] = React.useState(planIdProp ? "itinerary" : "chat");
   const [mobileDetail, setMobileDetail] = React.useState("route");
-  const [detailWidth, setDetailWidth] = React.useState(54);
+  const [journey, setJourney] = React.useState(null);
+  const [detailWidth, setDetailWidth] = React.useState(66);
   const [resizing, setResizing] = React.useState(false);
   const [chatOnly, setChatOnly] = React.useState(false);
   const [detailOnly, setDetailOnly] = React.useState(false);
@@ -186,6 +238,10 @@ function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, c
   const [actionError, setActionError] = React.useState("");
   const [retryRevert, setRetryRevert] = React.useState(false);
   const editorRef = React.useRef(null);
+  const routeRef = React.useRef(null);
+  React.useLayoutEffect(() => {
+    if (routeRef.current) routeRef.current.scrollTop = 0;
+  }, [planId, dayIdx]);
   const drawerRef = React.useRef(null);
   const drawerTriggerRef = React.useRef(null);
   const [notice, setNotice] = React.useState("");
@@ -200,11 +256,15 @@ function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, c
 
   React.useEffect(() => {
     if (!resizing) return undefined;
-    const move = event => setDetailWidth(Math.min(70, Math.max(40, ((window.innerWidth - event.clientX) / window.innerWidth) * 100)));
+    const move = event => {
+      const width = window.innerWidth - 32;
+      setDetailWidth(Math.min(70, Math.max(40, 100 * (window.innerWidth - 16 - event.clientX) / width)));
+    };
     const stop = () => setResizing(false);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop, { once: true });
-    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
+    window.addEventListener("pointercancel", stop, { once: true });
+    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); window.removeEventListener("pointercancel", stop); };
   }, [resizing]);
 
   React.useEffect(() => {
@@ -226,7 +286,8 @@ function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, c
   const viewPlan = editing && draftPlan ? draftPlan : plan;
   const day = viewPlan.days[dayIdx] || viewPlan.days[0] || { items: [], mapPoints: [] };
   const selected = day.items?.[selectedIndex] || day.items?.[0] || null;
-  const weather = plan.weather?.[dayIdx] || plan.weather?.[0];
+  const weather = plan.weather?.[dayIdx];
+  const headerPhoto = plan.days.flatMap(item => item.items).find(item => item.photo)?.photo;
   const candidates = plan.candidate_spots || [];
   const coverBadges = (plan.badges || []).slice(0, 3);
   const displayDateRange = (() => {
@@ -235,9 +296,17 @@ function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, c
     if (!start || !end) return plan.date_range || "日期待定";
     const [, sm, sd] = start.split("-");
     const [, em, ed] = end.split("-");
+    if (start === end) return `${Number(sm)} 月 ${Number(sd)} 日`;
     return `${Number(sm)} 月 ${Number(sd)} 日 — ${Number(em)} 月 ${Number(ed)} 日`;
   })();
   const showNotice = text => { setNotice(text); window.setTimeout(() => setNotice(""), 2200); };
+  const revealTrip = day => {
+    if (Number.isInteger(day)) changeDay(day);
+    setChatOnly(false);
+    setMobilePane("itinerary");
+    setMobileDetail("route");
+    setDetailOnly(day == null && !window.matchMedia("(max-width: 900px)").matches);
+  };
   const openConversationResult = async resultPlanId => {
     if (!resultPlanId || (editing && !editorRef.current?.canLeave())) return;
     try {
@@ -245,7 +314,8 @@ function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, c
       if (!data?.plan) return;
       const adapted = adaptPlan(data.plan, currentUsername);
       setEditing(false); setDraftPlan(null); setDrawer(null);
-      setPlan(adapted); setPlanId(resultPlanId); setMobilePane("itinerary");
+      setPlan(adapted); setPlanId(resultPlanId); setMobilePane("itinerary"); setChatOnly(false);
+      setMobileDetail("route"); setActiveNavKey(null); setActiveNavPair(null);
       if (resultPlanId !== planId) { setDayIdx(0); setSelectedIndex(0); }
       onPlanChange?.(data.plan, resultPlanId);
     } catch (error) { showNotice(error.message || "行程加载失败，请重试"); }
@@ -308,39 +378,91 @@ function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, c
   return <div className="page page-fade trip-detail-page rd-page">
     <main className="rd-app" data-mobile-pane={mobilePane} data-mobile-detail={mobileDetail}>
       <nav className="mobile-workspace-tabs" aria-label="工作区视图">{[{id:"chat",label:"对话",icon:"chat"},{id:"itinerary",label:"行程",icon:"map"}].map(item => <button key={item.id} aria-pressed={mobilePane === item.id} onClick={() => { setMobilePane(item.id); setChatOnly(false); setDetailOnly(false); setDrawer(null); }}><UiIcon name={item.icon} size={17} />{item.label}</button>)}</nav>
-      <section className={`rd-workspace${chatOnly ? " chat-only" : ""}${detailOnly ? " detail-only" : ""}`} style={{ "--rd-detail-width": `${detailWidth}%` }}>
-        <RedesignCopilot onBeforeConversationChange={prepareNavigation} inputDisabled={editing} currentUsername={currentUsername} relatedPlanId={planId} onBack={() => leaveWorkspace(onBack)} onToggleDetail={() => { if (window.matchMedia("(max-width: 900px)").matches) { setMobilePane("itinerary"); } else { setChatOnly(value => !value); setDetailOnly(false); } }} onOpenPlan={openConversationResult} onPlanResult={openConversationResult} onClearPlan={() => leaveWorkspace(onClearPlan)} initialDraft={initialDraft} onInitialDraftConsumed={onInitialDraftConsumed} revisionTrigger={revisionTrigger} onRevisionConsumed={onRevisionConsumed} onRequestLogin={onRequestLogin} />
-        <div className="rd-divider" role="separator" tabIndex="0" aria-label="调整对话和行程详情宽度" aria-orientation="vertical" aria-valuemin="40" aria-valuemax="70" aria-valuenow={Math.round(detailWidth)} onPointerDown={event => { event.preventDefault(); setResizing(true); }} onDoubleClick={() => setDetailWidth(54)} onKeyDown={event => {
-          if (event.key === "Home") setDetailWidth(54);
+      <section data-resizing={resizing} className={`rd-workspace${chatOnly ? " chat-only" : ""}${detailOnly ? " detail-only" : ""}`} style={{ "--rd-detail-width": `${detailWidth}%` }}>
+        <RedesignCopilot onJourneyChange={setJourney} visiblePlan={hasPlan ? plan : null}
+          fullChat={chatOnly} onRevealTrip={revealTrip} onBeforeConversationChange={prepareNavigation} inputDisabled={editing} currentUsername={currentUsername} relatedPlanId={planId} onToggleDetail={() => { if (window.matchMedia("(max-width: 900px)").matches) { setMobilePane("itinerary"); } else { setChatOnly(value => !value); setDetailOnly(false); } }} onOpenPlan={openConversationResult} onPlanResult={openConversationResult} onClearPlan={() => leaveWorkspace(onClearPlan)} initialDraft={initialDraft} onInitialDraftConsumed={onInitialDraftConsumed} revisionTrigger={revisionTrigger} onRevisionConsumed={onRevisionConsumed} onRequestLogin={onRequestLogin} />
+        <div className="rd-divider" role="separator" tabIndex="0" aria-label="调整对话和行程详情宽度" aria-orientation="vertical" aria-valuemin="40" aria-valuemax="70" aria-valuenow={Math.round(detailWidth)} onPointerDown={event => { event.preventDefault(); setResizing(true); }} onDoubleClick={() => setDetailWidth(66)} onKeyDown={event => {
+          if (event.key === "Home") setDetailWidth(66);
           if (event.key === "ArrowLeft") setDetailWidth(value => Math.min(70, value + 2));
           if (event.key === "ArrowRight") setDetailWidth(value => Math.max(40, value - 2));
         }}><span /></div>
 
         <section className="rd-detail-panel">
-          {!hasPlan ? <div className="studio-detail-empty"><BrandMark size={64} decorative /><h2>把想去的地方，<br />慢慢变成一段旅程。</h2><p>在左侧和途见聊聊。确认旅行需求后，<br />完整路线、每日安排与地图会在这里展开。</p></div> : <>
+          <JourneyPreview journey={journey} hasPlan={hasPlan}/>
+          {hasPlan && <>
           <div className="rd-detail-header sl-detail-header">
             <div className="sl-heading-row"><div className="sl-heading-copy"><h2>{plan.title}</h2></div>
-              <div className="sl-toolbar" ref={setToolbarHost}>{!editing && <><button disabled={optimizing} aria-label="编辑行程" onClick={beginEdit}><UiIcon name="edit" size={15} />编辑</button><button className="primary" onClick={share}><UiIcon name="share" size={15} />分享</button><div className="sl-menu-wrap"><button aria-label="更多行程操作" aria-expanded={menu === "trip"} onClick={() => setMenu(menu === "trip" ? null : "trip")}><UiIcon name="menu" size={17} /></button>{menu === "trip" && <div className="sl-menu"><button onClick={() => openDrawer({ type: "notes" })}>旅行资料</button><button onClick={() => { setDetailOnly(value => !value); setChatOnly(false); setMenu(null); }}>{detailOnly ? "显示 AI 对话" : "收起 AI 对话"}</button></div>}</div></>}</div>
+              <div className="sl-toolbar" ref={setToolbarHost}>{!editing && <><button disabled={optimizing} aria-label="编辑行程" onClick={beginEdit}><UiIcon name="edit" size={15} />编辑</button><button className="primary" onClick={share}><UiIcon name="share" size={15} />分享</button><div className="sl-menu-wrap"><button aria-label="更多行程操作" aria-expanded={menu === "trip"} onClick={() => setMenu(menu === "trip" ? null : "trip")}><UiIcon name="more" size={18} /></button>{menu === "trip" && <div className="sl-menu"><button onClick={() => openDrawer({ type: "notes" })}>旅行资料</button><button onClick={() => { setDetailOnly(value => !value); setChatOnly(false); setMenu(null); }}>{detailOnly ? "显示 AI 对话" : "收起 AI 对话"}</button></div>}</div></>}</div>
             </div>
-            <div className="sl-heading-links"><button aria-expanded={overviewOpen} onClick={() => setOverviewOpen(value => !value)}>行程概览 <UiIcon name={overviewOpen ? "chevron-up" : "chevron-down"} size={12} /></button><button onClick={() => openDrawer({ type: "notes" })}>旅行资料</button></div>
-            {overviewOpen && <div className="sl-overview"><div className="rd-cover" style={{ backgroundImage: `linear-gradient(100deg, rgba(21,26,32,.82), rgba(21,26,32,.22))${plan.days.flatMap(item => item.items).find(item => item.photo)?.photo ? `, url("${plan.days.flatMap(item => item.items).find(item => item.photo).photo}")` : ""}` }}><div><small>ITINERARY · 行程总览</small><p>{displayDateRange}</p><p>{coverBadges.map((badge, index) => <span key={index}>{badge}</span>)}</p></div></div></div>}
-            <nav className="rd-day-tabs sl-day-tabs" role="tablist" aria-label="行程日期">{plan.days.map((item, index) => {
-              const forecast = plan.weather?.[index];
-              return <button key={index} role="tab" aria-selected={dayIdx === index} disabled={optimizing} className={dayIdx === index ? "active" : ""} onClick={() => changeDay(index)}><div><strong>Day {index + 1} <span>{item.date}</span></strong><small><WeatherGlyph value={forecast?.icon || forecast?.text} size={14} />{forecast?.text || "天气待定"}{forecast?.hi != null ? ` ${forecast.hi}° / ${forecast.lo ?? "—"}°` : ""}</small></div><i /></button>;
-            })}</nav>
+            <div className="sl-heading-links">
+              <span className="trip-dates"><UiIcon name="calendar" size={15}/>{displayDateRange}</span>
+              <button aria-expanded={overviewOpen} onClick={() => setOverviewOpen(value => !value)}>行程概览 <UiIcon name={overviewOpen ? "chevron-up" : "chevron-down"} size={12} /></button><button onClick={() => openDrawer({ type: "notes" })}>旅行资料</button></div>
+            {overviewOpen && <div className="sl-overview"><div className="rd-cover" style={{ backgroundImage: `linear-gradient(100deg, rgba(21,26,32,.82), rgba(21,26,32,.22))${headerPhoto ? `, url("${headerPhoto}")` : ""}` }}><div><small>ITINERARY · 行程总览</small><p>{displayDateRange}</p><p>{coverBadges.map((badge, index) => <span key={index}>{badge}</span>)}</p></div></div></div>}
+            <nav className="rd-day-tabs sl-day-tabs" role="tablist" aria-label="行程日期">
+              {plan.days.map((item, index) => (
+                <button key={index} role="tab" aria-selected={dayIdx === index} disabled={optimizing}
+                  className={dayIdx === index ? "active" : ""} onClick={() => changeDay(index)}
+                  onKeyDown={event => {
+                    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                    event.preventDefault();
+                    const count = plan.days.length;
+                    const target = event.key === "Home" ? 0 : event.key === "End" ? count - 1
+                      : (index + (event.key === "ArrowRight" ? 1 : -1) + count) % count;
+                    changeDay(target);
+                    event.currentTarget.parentElement.children[target].focus();
+                  }}>
+                  <strong>Day {index + 1}</strong>
+                  {item.date && !item.date.startsWith("Day ") && <span className="tab-date">{item.date}</span>}
+                </button>
+              ))}
+            </nav>
           </div>
 
           <nav className="mobile-detail-tabs" aria-label="行程视图">{[{id:"route",label:"路线"},{id:"map",label:"地图"}].map(item => <button key={item.id} aria-pressed={mobileDetail === item.id} onClick={() => setMobileDetail(item.id)}>{item.label}</button>)}</nav>
           <div className={`rd-detail-body sl-detail-body${drawer ? " has-drawer" : ""}`}>
-            <section className="rd-route-column"><header><div><small>第 {dayIdx + 1} 天 · {day.items.length} 个安排</small><h3>{day.theme || `Day ${dayIdx + 1} 的旅行安排`}</h3></div>{!editing && <div className="sl-menu-wrap"><button className="sl-day-more" aria-label="当天路线操作" aria-expanded={menu === "day"} disabled={optimizing} onClick={() => setMenu(menu === "day" ? null : "day")}><UiIcon name="menu" size={16} /></button>{menu === "day" && <div className="sl-menu"><button onClick={() => optimize()}>优化当天路线</button>{originalDays[dayIdx] && <button onClick={() => optimize(true)}>撤回路线优化</button>}<button onClick={() => { beginEdit(); openDrawer({ type: "search", target: { dayIdx, index: null, type: "attraction" } }); }}>添加地点</button></div>}</div>}</header>
+            <section ref={routeRef} className="rd-route-column" aria-label="当天行程">
+              <header>
+                <div>
+                  <h3>{day.theme || `第 ${dayIdx + 1} 天`}</h3>
+                  <div className="route-meta">
+                    <span>{day.items.length} 个安排</span>
+                    {weather?.text && !weather.text.includes("待定") && <span><WeatherGlyph value={weather.icon || weather.text} size={15}/>
+                      {weather.text} {weather.hi != null && weather.hi !== "—" && `${weather.lo}° – ${weather.hi}°`}</span>}
+                  </div>
+                </div>
+                {!editing && <div className="sl-menu-wrap">
+                  <button className="sl-day-more" aria-label="当天路线操作" aria-expanded={menu === "day"}
+                    disabled={optimizing} onClick={() => setMenu(menu === "day" ? null : "day")}>
+                    <UiIcon name="more" size={18}/>
+                  </button>
+                  {menu === "day" && <div className="sl-menu">
+                    <button onClick={() => optimize()}>优化当天路线</button>
+                    {originalDays[dayIdx] && <button onClick={() => optimize(true)}>撤回路线优化</button>}
+                  </div>}
+                </div>}
+              </header>
               {optimizing && <p role="status" className="sl-edit-hint">正在更新当天路线…</p>}
               {actionError && <p role="alert" className="sl-error">{actionError}<button onClick={() => optimize(retryRevert)}>重试</button></p>}
-              {editing ? <StudioPlanEditor key={planId} ref={editorRef} plan={plan} planId={planId} dayIdx={dayIdx} currentUsername={currentUsername} toolbarHost={toolbarHost} onSearch={target => openDrawer({ type: "search", target })} onPreview={setDraftPlan} onClose={finishEdit} onSaved={raw => { setPlan(adaptPlan(raw, currentUsername)); onPlanChange?.(raw, planId); }} /> : <RedesignTimeline items={day.items} selectedIndex={selectedIndex} onSelect={index => { setSelectedIndex(index); openDrawer({ type: "place" }); }} activeNavKey={activeNavKey} tipStatus={plan.tip_status} onNav={(key, pair) => { setActiveNavKey(key); setActiveNavPair(key ? pair : null); }} />}
+              {editing ? <StudioPlanEditor key={planId} ref={editorRef} plan={plan} planId={planId} dayIdx={dayIdx} currentUsername={currentUsername} toolbarHost={toolbarHost} onSearch={target => openDrawer({ type: "search", target })} onPreview={setDraftPlan} onClose={finishEdit} onSaved={raw => { setPlan(adaptPlan(raw, currentUsername)); onPlanChange?.(raw, planId); }} /> : <RedesignTimeline key={`${planId}:${dayIdx}`} items={day.items} selectedIndex={selectedIndex} onSelect={index => { setSelectedIndex(index); openDrawer({ type: "place" }); }} activeNavKey={activeNavKey} tipStatus={plan.tip_status} onNav={(key, pair) => {
+                setActiveNavKey(key); setActiveNavPair(key ? pair : null);
+                if (key && window.matchMedia("(max-width: 900px)").matches) setMobileDetail("map");
+              }} />}
+              {!editing && <button className="route-add" disabled={optimizing} onClick={() => {
+                beginEdit();
+                openDrawer({ type: "search", target: { dayIdx, index: null, type: "attraction" } });
+              }}><UiIcon name="plus" size={16}/>添加地点</button>}
             </section>
 
             <section className="rd-map-column" aria-label={`Day ${dayIdx + 1} 路线地图`}>
-              <MapPanel day={day} dayIdx={dayIdx} workbenchControls selectedLocation={selected?.location} navPair={activeNavPair} onNavClear={() => { setActiveNavKey(null); setActiveNavPair(null); }} />
-              {selected && !drawer && <button className="sl-map-summary" onClick={() => openDrawer({ type: "place" })}><UiIcon name="location" size={15} /><strong>{selected.name}</strong><span>{itemDuration(selected)}</span><UiIcon name="chevron-up" size={15} /></button>}
+              <MapPanel day={day} dayIdx={dayIdx} workbenchControls selectedLocation={drawer?.type === "place" ? selected?.location : null} navPair={activeNavPair} onNavClear={() => { setActiveNavKey(null); setActiveNavPair(null); }} />
+              {journey?.planning && !drawer && !editing && <div className="flight-update" role="status">
+                <FlightPath stage={journey.stage}/>
+                <span>正在调整行程</span><strong>{FLIGHT_STEPS[journey.stage].label}</strong>
+              </div>}
+              {activeNavPair && !drawer && <button className="map-back" onClick={() => {
+                setActiveNavKey(null); setActiveNavPair(null);
+              }}><UiIcon name="map" size={15}/>返回全程</button>}
+              {selected && !drawer && !activeNavPair && <button className="sl-map-summary" onClick={() => openDrawer({ type: "place" })}><UiIcon name="location" size={15} /><strong>{selected.name}</strong><span>{itemDuration(selected)}</span><UiIcon name="chevron-up" size={15} /></button>}
               <aside hidden={!drawer} ref={drawerRef} tabIndex="-1" className="sl-drawer" role="region" aria-label={drawerTitle}>
                 <header><div><h3>{drawerTitle}</h3></div><button aria-label="关闭详情抽屉" onClick={closeDrawer}><UiIcon name="close" size={18} /></button></header>
                 <div className="sl-drawer-body">
@@ -360,7 +482,7 @@ function TripDetailPage({ plan: planProp, planId: planIdProp, onRequestModify, c
           </div>
           </>}
         </section>
-        {chatOnly && <button className="rd-reopen detail" onClick={() => setChatOnly(false)}>显示行程详情</button>}{detailOnly && <button className="rd-reopen chat" onClick={() => setDetailOnly(false)}>显示 AI 对话</button>}
+        {chatOnly && <button className="rd-reopen detail" onClick={() => setChatOnly(false)}>显示行程详情</button>}{detailOnly && <button className="rd-reopen chat" onClick={() => setDetailOnly(false)}><UiIcon name="chat" size={16}/>显示 AI 对话</button>}
       </section>
 
       {notice && <div className="rd-toast" role="status"><UiIcon name="check" size={14} />{notice}</div>}

@@ -4,9 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>途见 · AI 旅行规划</title>
-  <link rel="icon" type="image/svg+xml" href="/assets/brand/horizon.svg?v=20260919-horizon" />
-  <link rel="apple-touch-icon" href="/favicon.png?v=20260919-horizon" />
-  <link rel="stylesheet" href="/style.css?v=20260919-horizon" />
+  <link rel="icon" type="image/svg+xml" href="/assets/brand/horizon.svg?v=20261212-horizon" />
+  <link rel="apple-touch-icon" href="/favicon.png?v=20261212-horizon" />
+  <link rel="stylesheet" href="/style.css?v=20261212-horizon" />
+  <link rel="stylesheet" href="/motion.css?v=20261212-horizon" />
+  <link rel="stylesheet" href="/escape.css?v=20261212-horizon" />
+  <link rel="stylesheet" href="/studio.css?v=20261212-horizon" />
+  <link rel="preload" as="image" href="/assets/escape/brienz.webp" />
 </head>
 <body>
   <div id="root"></div>
@@ -18,20 +22,17 @@
 
   <!-- SortableJS（行程手动编辑拖拽） -->
   <script src="https://unpkg.com/sortablejs@1.15.6/Sortable.min.js" crossorigin></script>
-  <!-- 首次规划引导：仅用于编排工作区的入场动效 -->
-  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" crossorigin></script>
-
   <!-- API 客户端（纯 JS，无 JSX） -->
-  <script src="/api.js?v=20260919-horizon"></script>
-  <script src="/chat-state.js?v=20260919-horizon"></script>
-  <script src="/navigation-state.js?v=20260919-horizon"></script>
+  <script src="/api.js?v=20261212-horizon"></script>
+  <script src="/chat-state.js?v=20261212-horizon"></script>
+  <script src="/navigation-state.js?v=20261212-horizon"></script>
 
   <!-- JSX 组件（Babel 在浏览器端转译） -->
-  <script type="text/babel" src="/brand.jsx?v=20260919-horizon"></script>
-  <script type="text/babel" src="/components.jsx?v=20260919-horizon"></script>
-  <script type="text/babel" src="/edit.jsx?v=20260919-horizon"></script>
-  <script type="text/babel" src="/pages.jsx?v=20260919-horizon"></script>
-  <script type="text/babel" src="/detail-redesign.jsx?v=20260919-horizon"></script>
-  <script type="text/babel" src="/main.jsx?v=20260919-horizon"></script>
+  <script type="text/babel" src="/brand.jsx?v=20261212-horizon"></script>
+  <script type="text/babel" src="/components.jsx?v=20261212-horizon"></script>
+  <script type="text/babel" src="/edit.jsx?v=20261212-horizon"></script>
+  <script type="text/babel" src="/pages.jsx?v=20261212-horizon"></script>
+  <script type="text/babel" src="/detail-redesign.jsx?v=20261212-horizon"></script>
+  <script type="text/babel" src="/main.jsx?v=20261212-horizon"></script>
 </body>
 </html>

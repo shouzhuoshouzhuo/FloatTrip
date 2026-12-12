@@ -601,3 +601,23 @@ test("single end date and invalid calendar dates are handled explicitly", () => 
   assert.equal(ChatState.interactionAnswer({missing_fields:["end_date"],input_schema:{format:"date"}}, {end:"2026-10-03"}), "结束日期：2026-10-03");
   assert.throws(()=>ChatState.interactionAnswer({input_schema:{format:"date-range"}}, {start:"2026-02-31",end:"2026-03-05"}), /有效/);
 });
+
+test("a saved itinerary never flashes a second, temporary assistant draft", () => {
+  let state = ChatState.initialState();
+  const complete = {
+    kind: "chat.message.completed", message_id: "m1", related_itinerary_id: "p1",
+    content: "行程已生成", sequence: 2,
+  };
+  const events = [
+    { kind: "custom", payload: { kind: "planning.itinerary_created", itinerary_id: "p1" } },
+    { kind: "custom", payload: complete },
+    { kind: "messages", payload: { delta: "临时内容" } },
+    { kind: "custom", payload: complete },
+  ];
+  for (const [i, event] of events.entries()) {
+    state = ChatState.applyEvent(state, "r1", { ...event, sequence: i + 1 });
+    assert.equal(state.cursors.r1, i + 1);
+    if (i > 0) assert.deepEqual(state.messageOrder, ["m1"]);
+  }
+  assert.equal(state.messages.m1.related_itinerary_id, "p1");
+});

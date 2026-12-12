@@ -11,12 +11,26 @@ page.on("response", response => { if (/unpkg.com|cdn.jsdelivr.net/.test(response
 page.setDefaultTimeout(15000);
 const errors=[]; page.on('pageerror', e=>errors.push(e.message));
 await page.goto('http://localhost:8765',{waitUntil:'domcontentloaded'});
-await expect(page.getByRole('heading',{name:/让下一段旅程，\s*清晰起来。/})).toBeVisible({timeout:30000});
+await expect(page.getByRole('heading',{name:/下一站，去哪里？/})).toBeVisible({timeout:30000});
 await page.getByRole('textbox',{name:'描述旅行想法'}).fill('南京三天，喜欢历史');
 await expect(page.getByRole('textbox',{name:'描述旅行想法'})).toHaveValue('南京三天，喜欢历史');
 await page.screenshot({path:'/tmp/studio-home.png',animations:'disabled',timeout:15000});
 if(!(await page.locator('.dashboard-composer').evaluate(node=>getComputedStyle(node).backdropFilter)).includes('blur'))throw Error('Glass material missing');
-const headerAppearance = () => [...document.querySelectorAll('.topbar,.brand-name')].map(node=>{const s=getComputedStyle(node);return [s.backgroundColor,s.fontSize,s.height,s.color];});
+const headerAppearance = () => [...document.querySelectorAll('.topbar,.brand-name,.topnav-link')].map(node=>{
+ const s=getComputedStyle(node);
+ const {x,y,width,height}=node.getBoundingClientRect();
+ return [node.getAttribute('aria-label'),s.backgroundImage,s.backdropFilter,s.fontSize,x,y,width,height];
+});
+const nav = page.getByRole('navigation',{name:'主导航'});
+const checkNavigation = async () => {
+ const mark = page.locator('.topbar .brand-mark');
+ await expect(mark.locator('rect')).toHaveAttribute('fill','#151A20');
+ await expect(mark.locator('path[stroke="#9DC8F0"]')).toHaveCount(1);
+ const labels = ['首页','旅行灵感','我的计划','旅行工作区'];
+ await expect(nav.getByRole('button')).toHaveCount(labels.length);
+ for (const name of labels) await expect(nav.getByRole('button',{name,exact:true})).toBeVisible();
+};
+await checkNavigation();
 const homeHeaderAppearance=await page.evaluate(headerAppearance);
 await Promise.all(pendingAssets);
 await page.route(/unpkg.com|cdn.jsdelivr.net/, route => { const body=assetCache.get(route.request().url()); return body ? route.fulfill({contentType:'application/javascript',body}) : route.continue(); });
@@ -39,8 +53,11 @@ await page.route('**/api/**',async route=>{
  else if(path.endsWith('/messages'))data=req.method()==='POST'?{message:{id:'m3',role:'user',content:req.postDataJSON().content,sequence:3},run:{id:'r1',kind:'chat',conversation_id:'c1',status:'queued'}}:messages;
  else if(path.endsWith('/planning-brief'))data=null;
  else if(path.endsWith('/view'))data=conversation;
+ else if(path==='/api/runs'&&scenario==='planning')data=[{id:'r1',kind:'chat',conversation_id:'c1',status:'running',request_snapshot:{destination:'南京'}}];
  else if(path==='/api/runs')data=['waiting_user','failed','running'].includes(scenario)?[{id:'r1',kind:'chat',conversation_id:'c1',status:scenario,pending_interaction:scenario==='waiting_user'?{interaction_id:'i1',prompt:'两个景点都换吗？'}:null,error_public:{message:'暂时无法生成',retryable:true}}]:[];
- else if(path.endsWith('/events'))data=[];
+ else if(path.endsWith('/events'))data=scenario==='planning'
+   ? ['weather_lookup','attraction_search','optimizer'].map((stage,index)=>({kind:'custom',sequence:index+1,payload:{kind:'planning_run.progress',stage}}))
+   : [];
  else if(path.endsWith('/resume')||path.endsWith('/retry')||path.endsWith('/cancel')){data={id:'r1',kind:'chat',conversation_id:'c1',status:path.endsWith('/cancel')?'cancelled':'queued'}; scenario='normal';}
  else if(path==='/api/runs/r1/stream'&&scenario!=='normal')return route.fulfill({contentType:'text/event-stream',body:''});
  else if(path==='/api/runs/r1/stream')return route.fulfill({contentType:'text/event-stream',body:'id: 1\nevent: custom\ndata: {"kind":"run.status","status":"succeeded"}\n\n'});
@@ -68,8 +85,14 @@ await expect(page.locator('.topbar')).toHaveCount(1);
 for(const selector of ['.topbar','.chat-header','.sl-detail-header']) if(await page.locator(selector).evaluate(node=>getComputedStyle(node).borderBottomWidth)!=='0px')throw Error(`Unexpected divider: ${selector}`);
 if(JSON.stringify(await page.evaluate(headerAppearance))!==JSON.stringify(homeHeaderAppearance))throw Error('Navigation appearance differs between pages');
 await expect(page.locator('.rd-top-nav')).toHaveCount(0);
-await expect(page.locator('.topnav').getByRole('button')).toHaveCount(2);
-await expect(page.locator('.topnav-link.active')).toHaveText('旅行工作区');
+const stopCard=page.locator('.rd-stop.is-selected .rd-stop-card').first();
+for(const prop of ['border-left-width','border-right-width'])await expect(stopCard).toHaveCSS(prop,'0px');
+await expect(stopCard).toHaveCSS('box-shadow','none');
+await page.getByRole('tab',{name:/Day 1/}).press('ArrowRight');
+await expect(page.getByRole('tab',{name:/Day 2/})).toBeFocused();
+await page.getByRole('tab',{name:/Day 2/}).press('Home');
+await checkNavigation();
+await expect(page.locator('.topnav-link.active')).toHaveAccessibleName('旅行工作区');
 await page.getByRole('button',{name:'打开我的旅行画像',exact:true}).click();
 await expect(page.getByRole('dialog',{name:'我的旅行画像'})).toBeVisible();
 await expect(page.getByText('喜欢慢旅行',{exact:true})).toBeVisible();
@@ -122,6 +145,10 @@ await expect(page.locator('.studio-editor input[type=time]').first()).toHaveValu
 page.once('dialog',dialog=>dialog.dismiss());
 await page.getByRole('button',{name:'取消',exact:true}).click();
 await expect(page.locator('.studio-editor')).toBeVisible();
+// Shared header links must also respect the editor's unsaved changes guard.
+page.once('dialog',dialog=>dialog.dismiss());
+await nav.getByRole('button',{name:'旅行灵感'}).click();
+await expect(page.locator('.studio-editor input[type=time]').first()).toHaveValue('10:15');
 // A rejected history navigation must leave the conversation and draft untouched.
 await page.getByRole('button',{name:'历史对话',exact:true}).click();
 page.once('dialog',dialog=>dialog.dismiss());
@@ -206,8 +233,11 @@ for (const width of [768,390]) {
  await page.keyboard.press('Escape');
 }
 await page.setViewportSize({width:1440,height:1000});
+await nav.getByRole('button',{name:'我的计划'}).click();
+await expect(page.locator('#dashboard-plans-title')).toBeInViewport();
+await expect(page.locator('.topnav-link.active')).toHaveAccessibleName('我的计划');
 await page.getByRole('button',{name:'返回首页'}).click();
-await expect(page.locator('.topnav-link.active')).toHaveText('首页');
+await expect(page.locator('.topnav-link.active')).toHaveAccessibleName('首页');
 await page.getByRole('button',{name:'打开我的旅行画像',exact:true}).click();
 await expect(page.getByRole('dialog',{name:'我的旅行画像'})).toBeVisible();
 await page.keyboard.press('Escape');
@@ -231,17 +261,61 @@ for(const next of ['waiting_user','failed','running']) {
    await expect.poll(()=>requests.some(r=>r.path.endsWith('/cancel'))).toBe(true);
  }
 }
+// Restoring an in-flight run must resume its own milestone, without sending the home draft.
+scenario='planning';
+await page.goto('http://localhost:8765',{waitUntil:'domcontentloaded'});
+await page.getByRole('textbox',{name:'描述旅行想法'}).fill('暂不发送的旅行需求');
+const messagesBeforeRestore=requests.filter(r=>r.method==='POST'&&r.path.endsWith('/messages')).length;
+await nav.getByRole('button',{name:'旅行工作区'}).click();
+const preview=page.locator('.rd-detail-panel .flight-progress');
+await expect(preview.getByRole('heading')).toHaveText('正在规划南京之旅');
+await expect(preview.locator('li[aria-current]')).toContainText('安排路线');
+await expect(preview.locator('li.done')).toHaveCount(2);
+await expect(page.locator('.brief-confirmation-submit')).toHaveCount(0);
+await expect(preview.locator('.flight-float')).toHaveCSS('animation-name','paper-glide');
+await expect(preview.locator('.flight-pilot .flight-plane')).toHaveCount(1);
+await expect(preview.locator('.brand-mark')).toHaveCount(0);
+if(requests.filter(r=>r.method==='POST'&&r.path.endsWith('/messages')).length!==messagesBeforeRestore)throw Error('Navigation sent an unfinished home draft');
+await page.screenshot({path:'/tmp/studio-progress.png'});
+await page.setViewportSize({width:390,height:844});
+await expect(page.locator('.flight-mini .flight-path')).toBeVisible();
+await page.getByRole('navigation',{name:'工作区视图'}).getByRole('button',{name:'行程',exact:true}).click();
+await expect(preview).toBeVisible();
+await page.emulateMedia({reducedMotion:'reduce'});
+await expect(preview.locator('.flight-float')).toHaveCSS('animation-name','none');
+await page.screenshot({path:'/tmp/studio-progress-mobile.png'});
+await page.emulateMedia({reducedMotion:'no-preference'});
+scenario='normal';
 await page.evaluate(()=>localStorage.removeItem('auth'));
 await page.goto('http://localhost:8765',{waitUntil:'domcontentloaded'});
 await expect(page.getByRole('textbox',{name:'描述旅行想法'})).toBeVisible();
 for(const width of [1440,1024,768,390]) {
  await page.setViewportSize({width,height:1000});
+ await checkNavigation();
  if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2))throw Error(`Home overflow ${width}`);
  await page.screenshot({path:`/tmp/studio-home-${width}.png`,fullPage:true});
 }
+await page.emulateMedia({reducedMotion:'reduce'});
+const duration = await page.locator('.vista-image.current').evaluate(node => parseFloat(getComputedStyle(node).transitionDuration));
+if(duration > .001)throw Error('Reduced motion must disable landscape transitions');
+await page.getByRole('tab',{name:'规划旅行'}).press('ArrowRight');
+await expect(page.getByRole('tab',{name:'解析攻略'})).toBeFocused();
+await expect(page.locator('.dashboard-composer textarea')).toHaveAttribute('placeholder',/攻略/);
+await page.getByRole('tab',{name:'规划旅行'}).click();
+await page.getByRole('button',{name:'下一张'}).click();
+await expect(page.locator('.vista-caption span')).toContainText('上海');
+await nav.getByRole('button',{name:'旅行灵感'}).click();
+await expect(page.locator('#ideas-title')).toBeInViewport();
+await page.getByRole('button',{name:'换一批'}).click();
+await page.getByRole('button',{name:/星空之旅/}).click();
+await expect(page.getByRole('textbox',{name:'描述旅行想法'})).toHaveValue(/丽江/);
 await page.getByRole('button',{name:'南京',exact:true}).click();
 await expect(page.getByRole('textbox',{name:'描述旅行想法'})).toBeFocused();
+await page.emulateMedia({reducedMotion:'no-preference'});
 await page.getByRole('textbox',{name:'描述旅行想法'}).fill('登录前的南京三日计划');
+await page.getByLabel('出行天数').selectOption('3天');
+await page.getByLabel('同行人').selectOption('朋友同行');
+await page.getByLabel('旅行节奏').selectOption('悠闲慢游');
 const sentBeforeLogin=requests.filter(r=>r.method==='POST'&&r.path.endsWith('/messages')).length;
 await page.getByRole('button',{name:'开始旅行规划',exact:true}).click();
 const login=page.getByRole('dialog',{name:'登录或注册途见'});
@@ -251,7 +325,7 @@ await expect(login).toHaveCount(0);
 await expect(page.getByRole('button',{name:'开始旅行规划',exact:true})).toBeFocused();
 await expect(page.getByRole('textbox',{name:'描述旅行想法'})).toHaveValue('登录前的南京三日计划');
 await page.getByRole('button',{name:'开始旅行规划',exact:true}).click();
-await page.screenshot({path:'/tmp/studio-auth-mobile.png'});
+await page.screenshot({path:'/tmp/studio-auth-mobile.png',animations:'disabled'});
 await login.getByLabel('用户名',{exact:true}).fill('测试旅行者');
 await login.getByLabel('密码',{exact:true}).fill('isolated-test-password');
 await login.locator('.form-submit').focus();
@@ -259,9 +333,10 @@ await page.keyboard.press('Tab');
 await expect(login.getByRole('button',{name:'关闭登录窗口'})).toBeFocused();
 await login.locator('.form-submit').click();
 await expect.poll(()=>requests.filter(r=>r.method==='POST'&&r.path.endsWith('/messages')).length).toBe(sentBeforeLogin+1);
-if(requests.filter(r=>r.method==='POST'&&r.path.endsWith('/messages')).at(-1).body.content!=='登录前的南京三日计划')throw Error('Login lost draft');
+if(requests.filter(r=>r.method==='POST'&&r.path.endsWith('/messages')).at(-1).body.content!=='登录前的南京三日计划\n出行偏好：3天，朋友同行，悠闲慢游')throw Error('Login lost draft');
 await page.getByRole('navigation',{name:'工作区视图'}).getByRole('button',{name:'对话',exact:true}).click();
 await expect(page.getByRole('combobox',{name:'给途见发送消息'})).toBeVisible();
+await checkNavigation();
 await page.screenshot({path:'/tmp/studio-chat-mobile.png'});
 const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2);
 if(overflow)throw Error('Mobile horizontal overflow');
