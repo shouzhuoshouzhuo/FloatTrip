@@ -8,14 +8,18 @@ import logging
 import math
 import os
 import re
-import sqlite3
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
 from app.chat.memory_models import ConversationSummary, MemoryExtractionResult
+from app.core import db_models as db
+from app.core.database import get_session
 from app.core.travel_memory import (
     ConversationMemoryRepository,
     MemoryJobRepository,
@@ -25,12 +29,10 @@ from app.core.travel_memory import (
     is_prohibited_memory_value,
     normalize_value,
 )
-from app.core.database import get_conn
 from app.llm.factory import build_structured_llm
 from app.planning.helpers import ainvoke_structured
-from app.runtime.repositories import ConversationRepository
 from app.runtime.observability import metrics
-
+from app.runtime.repositories import ConversationRepository
 
 logger = logging.getLogger(__name__)
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
@@ -505,7 +507,7 @@ class MemoryExtractionWorker:
                 raise MemoryLeaseLost("memory lease no longer owned")
 
     async def process(self, job: dict[str, Any]) -> dict[str, int]:
-        with get_conn(self.db_path) as conn:
+        with get_session(self.db_path) as conn:
             current = self.jobs.require_lease(job, conn)
         messages = await asyncio.to_thread(
             self.conversations.message_range,
@@ -522,7 +524,7 @@ class MemoryExtractionWorker:
             temperature=0,
         )
         for chunk in self._extraction_chunks(messages):
-            with get_conn(self.db_path) as conn:
+            with get_session(self.db_path) as conn:
                 self.jobs.require_lease(job, conn)
             active = await asyncio.to_thread(
                 self.facts.list, job["user_id"], statuses={"active"}
@@ -561,8 +563,7 @@ class MemoryExtractionWorker:
         active: list[dict[str, Any]], result: MemoryExtractionResult,
     ) -> dict[str, int]:
         """Fence facts and their progress checkpoint in the same write transaction."""
-        with get_conn(self.db_path) as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with get_session(self.db_path, immediate=True) as conn:
             current = self.jobs.require_lease(job, conn)
             through = int(messages[-1]["sequence"])
             if current["applied_through_sequence"] >= through:
@@ -572,8 +573,9 @@ class MemoryExtractionWorker:
             stats = self._apply(job, messages, active, result, conn)
             self.jobs.require_lease(job, conn)
             conn.execute(
-                "UPDATE memory_extraction_jobs SET applied_through_sequence=? WHERE id=?",
-                (through, job["id"]),
+                sa.update(db.MemoryExtractionJob)
+                .values(applied_through_sequence=through)
+                .where(db.MemoryExtractionJob.id == job["id"])
             )
             return stats
 
@@ -605,7 +607,7 @@ class MemoryExtractionWorker:
         messages: list[dict[str, Any]],
         active: list[dict[str, Any]],
         result: MemoryExtractionResult,
-        conn: sqlite3.Connection,
+        conn: Session,
     ) -> dict[str, int]:
         stats = {"active": 0, "candidate": 0, "forgotten": 0, "rejected": 0}
         allowed_sequences = {int(row["sequence"]) for row in messages}

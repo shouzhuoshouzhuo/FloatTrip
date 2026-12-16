@@ -422,6 +422,7 @@ class LegacyMemoryMigrationTests(unittest.TestCase):
             db_path = Path(tmp) / "legacy-tables.db"
             init_db(db_path)
             with get_conn(db_path) as conn:
+                conn.execute("DROP TABLE alembic_version")  # pre-Alembic installation
                 conn.execute(
                     "CREATE TABLE pending_modifications(id TEXT PRIMARY KEY, payload TEXT)"
                 )
@@ -441,6 +442,7 @@ class LegacyMemoryMigrationTests(unittest.TestCase):
             db_path = Path(tmp) / "legacy.db"
             init_db(db_path)
             with get_conn(db_path) as conn:
+                conn.execute("DROP TABLE alembic_version")  # pre-Alembic installation
                 conn.execute(
                     "INSERT INTO users(id,username,password_hash,created_at) VALUES(?,?,?,?)",
                     ("owner", "owner", "hash", "2026-01-01"),

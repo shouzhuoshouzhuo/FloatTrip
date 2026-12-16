@@ -172,6 +172,7 @@ def test_second_worker_start_does_not_reset_live_job_and_heartbeat_extends_it(me
 def test_legacy_running_job_is_migrated_and_recoverable(memory):
     path, jobs, _ = memory
     with get_conn(path) as conn:
+        conn.execute("DROP TABLE alembic_version")  # pre-Alembic installation
         conn.execute("UPDATE memory_extraction_jobs SET status='running',attempts=1")
         for column in ('lease_owner','lease_token','lease_expires_at','applied_through_sequence'):
             conn.execute(f'ALTER TABLE memory_extraction_jobs DROP COLUMN {column}')
@@ -188,7 +189,7 @@ def test_expiry_during_chunk_rolls_back_facts_and_progress(memory):
     real_apply = worker._apply
     def expires_before_commit(job, messages, active, parsed, conn):
         stats = real_apply(job, messages, active, parsed, conn)
-        conn.execute("UPDATE memory_extraction_jobs SET lease_expires_at='1970-01-01' WHERE id=?", (job['id'],))
+        conn.connection().exec_driver_sql("UPDATE memory_extraction_jobs SET lease_expires_at='1970-01-01' WHERE id=?", (job['id'],))
         return stats
     with patch.object(worker, '_apply', side_effect=expires_before_commit):
         with pytest.raises(MemoryLeaseLost):

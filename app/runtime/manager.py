@@ -7,16 +7,23 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from app.core.database import get_conn
+import sqlalchemy as sa
+
+from app.core import db_models as db
+from app.core.database import get_session
 from app.runtime.models import (
+    TERMINAL_STATUSES,
     DisconnectPolicy,
     PublicError,
     RunKind,
     RunStatus,
-    TERMINAL_STATUSES,
     concurrency_key,
 )
-from app.runtime.repositories import ConversationRunActive, RunEventRepository, RunRepository
+from app.runtime.repositories import (
+    ConversationRunActive,
+    RunEventRepository,
+    RunRepository,
+)
 from app.runtime.stream import StreamBridge, StreamItem
 
 
@@ -52,16 +59,20 @@ class RunManager:
             run_id=run_id,
             itinerary_id=itinerary_id,
         )
-        with get_conn(self.db_path) as conn:
-            if enforce_conversation_idle and conversation_id and RunKind(kind) is not RunKind.SPOT_TIPS:
-                conn.execute("BEGIN IMMEDIATE")
+        check_idle = bool(enforce_conversation_idle and conversation_id and RunKind(kind) is not RunKind.SPOT_TIPS)
+        with get_session(self.db_path, immediate=check_idle) as conn:
+            if check_idle:
                 active = conn.execute(
-                    "SELECT * FROM runs WHERE conversation_id=? AND user_id=? "
-                    "AND kind IN ('chat','travel_plan','revision') "
-                    "AND status IN ('queued','running','waiting_user') "
-                    "ORDER BY created_at DESC,id DESC LIMIT 1",
-                    (conversation_id, user_id),
-                ).fetchone()
+                    sa.select(db.Run.__table__)
+                    .where(
+                        db.Run.conversation_id == conversation_id,
+                        db.Run.user_id == user_id,
+                        db.Run.kind.in_(["chat", "travel_plan", "revision"]),
+                        db.Run.status.in_(["queued", "running", "waiting_user"]),
+                    )
+                    .order_by(db.Run.created_at.desc(), db.Run.id.desc())
+                    .limit(1)
+                ).mappings().fetchone()
                 if active:
                     raise ConversationRunActive(dict(active))
             run = self.runs.insert(

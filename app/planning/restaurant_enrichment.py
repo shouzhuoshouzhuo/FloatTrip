@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
-import uuid
-from datetime import datetime, timezone
 from typing import Any, Callable
 
-from app.planning.helpers import restaurant_to_dict
+from sqlalchemy.orm import Session
 
+from app.core.enrichments import load_payload, save_payload
+from app.planning.helpers import restaurant_to_dict
 
 AroundSearch = Callable[..., list[dict[str, Any]]]
 
@@ -139,33 +138,16 @@ def load_restaurant_enrichment(
     itinerary_id: str,
     user_id: str,
     fingerprint: str,
-    conn: sqlite3.Connection,
+    conn: Session,
 ) -> dict[str, Any] | None:
-    row = conn.execute(
-        "SELECT payload_json FROM itinerary_enrichments "
-        "WHERE itinerary_id=? AND user_id=? AND kind='restaurant' AND route_fingerprint=?",
-        (itinerary_id, user_id, fingerprint),
-    ).fetchone()
-    return json.loads(row["payload_json"]) if row else None
+    return load_payload(conn, itinerary_id, user_id, "restaurant", fingerprint)
 
 
 def save_restaurant_enrichment(
     itinerary_id: str,
     user_id: str,
     payload: dict[str, Any],
-    conn: sqlite3.Connection,
+    conn: Session,
 ) -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
-    enrichment_id = str(uuid.uuid4())
-    conn.execute(
-        """INSERT INTO itinerary_enrichments(
-           id,itinerary_id,user_id,kind,route_fingerprint,payload_json,created_at,updated_at)
-           VALUES(?,?,?,'restaurant',?,?,?,?)
-           ON CONFLICT(itinerary_id,kind,route_fingerprint) DO UPDATE SET
-             payload_json=excluded.payload_json,updated_at=excluded.updated_at""",
-        (
-            enrichment_id, itinerary_id, user_id, payload["route_fingerprint"],
-            json.dumps(payload, ensure_ascii=False), now, now,
-        ),
-    )
+    save_payload(conn, itinerary_id, user_id, "restaurant", payload)
     return payload

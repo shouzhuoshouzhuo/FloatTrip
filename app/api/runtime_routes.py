@@ -7,13 +7,15 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.core.auth import decode_token
 from app.chat.artifacts import ItineraryCollectionArtifact
-from app.core.database import get_conn
+from app.core import db_models as db
+from app.core.auth import decode_token
+from app.core.database import get_session
 from app.core.travel_memory import (
     ArchivedConversationError,
     ConversationMemoryRepository,
@@ -22,11 +24,11 @@ from app.core.travel_memory import (
     MemoryRepository,
 )
 from app.runtime.container import chat_service, manager, scheduler
-from app.runtime.models import RunKind, RunStatus, TERMINAL_STATUSES
+from app.runtime.models import TERMINAL_STATUSES, RunKind, RunStatus
 from app.runtime.observability import metrics
 from app.runtime.repositories import (
-    ConversationRunActive,
     ConversationRepository,
+    ConversationRunActive,
     OwnedResourceNotFound,
     PlanningBriefRepository,
 )
@@ -394,7 +396,7 @@ async def create_run(
     if body.conversation_id:
         try:
             def freeze_conversation_memory():
-                with get_conn() as conn:
+                with get_session() as conn:
                     return conversation_memories.ensure_snapshot(
                         user_id, body.conversation_id, conn
                     )
@@ -419,21 +421,26 @@ async def create_run(
             raise HTTPException(
                 status_code=422, detail="revision requires related_itinerary_id"
             )
-        with get_conn() as conn:
+        with get_session() as conn:
             base = conn.execute(
-                "SELECT id FROM itineraries WHERE id=? AND user_id=?",
-                (body.related_itinerary_id, user_id),
-            ).fetchone()
+                sa.select(db.Itinerary.id).where(
+                    db.Itinerary.id == body.related_itinerary_id, db.Itinerary.user_id == user_id
+                )
+            ).mappings().fetchone()
         if not base:
             raise HTTPException(status_code=404, detail="基础行程不存在")
         request_snapshot["parent_plan_id"] = body.related_itinerary_id
         request_snapshot["related_itinerary_id"] = body.related_itinerary_id
-        with get_conn() as conn:
+        with get_session() as conn:
             parent_run = conn.execute(
-                "SELECT request_snapshot_json FROM runs WHERE user_id=? "
-                "AND result_itinerary_id=? ORDER BY finished_at DESC,id DESC LIMIT 1",
-                (user_id, body.related_itinerary_id),
-            ).fetchone()
+                sa.select(db.Run.request_snapshot_json)
+                .where(
+                    db.Run.user_id == user_id,
+                    db.Run.result_itinerary_id == body.related_itinerary_id,
+                )
+                .order_by(db.Run.finished_at.desc(), db.Run.id.desc())
+                .limit(1)
+            ).mappings().fetchone()
         if parent_run:
             inherited = json.loads(parent_run["request_snapshot_json"] or "{}")
             for key in (

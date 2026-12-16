@@ -6,19 +6,19 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from app.core.database import get_conn
+from app.core.database import get_session
 from app.core.memory import (
     load_itinerary,
     save_itinerary,
 )
-from app.core.travel_memory import MemoryRepository
 from app.core.planning_constraints import constraints_for_prompt
+from app.core.travel_memory import MemoryRepository
+from app.planning.restaurant_enrichment import route_fingerprint
 from app.planning.schemas import TravelPlanState
 from app.planning.shadow_profiles import launch_shadow_profiles
-from app.planning.restaurant_enrichment import route_fingerprint
 from app.planning.tip_enrichment import generate_tip_enrichment, save_tip_enrichment
-from app.runtime.models import PublicError, RunKind, RunStatus
 from app.runtime.manager import RunManager
+from app.runtime.models import PublicError, RunKind, RunStatus
 from app.runtime.repositories import ConversationRepository
 
 
@@ -67,7 +67,7 @@ async def revision_snapshot_to_state(run: dict[str, Any], db_path=None) -> Trave
     parent_id = snapshot.get("related_itinerary_id") or snapshot.get("parent_plan_id")
 
     def load():
-        with get_conn(db_path) as conn:
+        with get_session(db_path) as conn:
             return load_itinerary(parent_id, conn) if parent_id else None
 
     base = await asyncio.to_thread(load)
@@ -193,7 +193,7 @@ class PlanningFinalizer:
             for key, value in state.model_dump(mode="json").items()
             if key != "final_plan"
         }
-        with get_conn(self.manager.db_path) as conn:
+        with get_session(self.manager.db_path) as conn:
             itinerary_id = save_itinerary(
                 run["user_id"],
                 state.final_plan,
@@ -224,7 +224,7 @@ def _launch_silent_tip_task(
         status = "failed"
         try:
             tips = await generate_tip_enrichment(plan, planner_state)
-            with get_conn(manager.db_path) as conn:
+            with get_session(manager.db_path) as conn:
                 latest = load_itinerary(itinerary_id, conn)
                 if latest and route_fingerprint(latest["plan"]) == fingerprint:
                     save_tip_enrichment(itinerary_id, user_id, fingerprint, tips, conn)
@@ -247,7 +247,7 @@ class SpotTipsWorker:
 
     async def __call__(self, run: dict[str, Any], _cancel_event: asyncio.Event) -> None:
         itinerary_id = str(run["request_snapshot"].get("itinerary_id") or "")
-        with get_conn() as conn:
+        with get_session() as conn:
             data = load_itinerary(itinerary_id, conn)
         if not data:
             raise ValueError("itinerary not found")
@@ -261,7 +261,7 @@ class SpotTipsWorker:
         try:
             tips = await generate_tip_enrichment(plan, data.get("planner_state") or {})
             written = False
-            with get_conn() as conn:
+            with get_session() as conn:
                 latest = load_itinerary(itinerary_id, conn)
                 if latest and route_fingerprint(latest["plan"]) == fingerprint:
                     save_tip_enrichment(itinerary_id, run["user_id"], fingerprint, tips, conn)

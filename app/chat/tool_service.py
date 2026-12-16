@@ -6,17 +6,18 @@ import json
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
-
-from langgraph.types import interrupt
 from zoneinfo import ZoneInfo
+
+import sqlalchemy as sa
+from langgraph.types import interrupt
 
 from app.chat.artifacts import ItineraryCard, ItineraryCollectionArtifact
 from app.chat.models import AgentToolResult, MainAgentContext
+from app.core import db_models as db
+from app.core.database import get_session
 from app.core.planning_brief import required_brief_fields, required_input_interrupt
-from app.core.database import get_conn
 from app.runtime.models import RunKind
 from app.runtime.repositories import OwnedResourceNotFound
-
 
 MEMORY_CATEGORIES = {
     "attraction_preference", "food_preference", "dietary_requirement",
@@ -158,13 +159,23 @@ class MainAgentToolService:
         limit: int = 5,
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         bounded_limit = max(1, min(int(limit), 5))
-        with get_conn(self.db_path) as conn:
+        with get_session(self.db_path) as conn:
             rows = conn.execute(
-                "SELECT id,parent_id,root_id,version,destination,start_date,end_date,"
-                "created_at,modification_notes,plan_json FROM itineraries "
-                "WHERE user_id=? ORDER BY created_at DESC,id DESC",
-                (context.user_id,),
-            ).fetchall()
+                sa.select(
+                    db.Itinerary.id,
+                    db.Itinerary.parent_id,
+                    db.Itinerary.root_id,
+                    db.Itinerary.version,
+                    db.Itinerary.destination,
+                    db.Itinerary.start_date,
+                    db.Itinerary.end_date,
+                    db.Itinerary.created_at,
+                    db.Itinerary.modification_notes,
+                    db.Itinerary.plan_json,
+                )
+                .where(db.Itinerary.user_id == context.user_id)
+                .order_by(db.Itinerary.created_at.desc(), db.Itinerary.id.desc())
+            ).mappings().fetchall()
         decoded = [self._itinerary_row(row) for row in rows]
         if not include_revisions:
             latest: dict[str, dict[str, Any]] = {}
@@ -203,13 +214,21 @@ class MainAgentToolService:
     def get_saved_itinerary(
         self, context: MainAgentContext, itinerary_id: str, day: int | None = None
     ) -> dict[str, Any]:
-        with get_conn(self.db_path) as conn:
+        with get_session(self.db_path) as conn:
             row = conn.execute(
-                "SELECT id,parent_id,root_id,version,destination,start_date,end_date,"
-                "created_at,modification_notes,plan_json FROM itineraries "
-                "WHERE id=? AND user_id=?",
-                (itinerary_id, context.user_id),
-            ).fetchone()
+                sa.select(
+                    db.Itinerary.id,
+                    db.Itinerary.parent_id,
+                    db.Itinerary.root_id,
+                    db.Itinerary.version,
+                    db.Itinerary.destination,
+                    db.Itinerary.start_date,
+                    db.Itinerary.end_date,
+                    db.Itinerary.created_at,
+                    db.Itinerary.modification_notes,
+                    db.Itinerary.plan_json,
+                ).where(db.Itinerary.id == itinerary_id, db.Itinerary.user_id == context.user_id)
+            ).mappings().fetchone()
         if not row:
             raise OwnedResourceNotFound("itinerary not found")
         item = self._itinerary_row(row)

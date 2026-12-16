@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from app.chat.service import ChatService
 from app.chat.models import DialogueDecision, DialogueTarget
-from app.core.database import get_conn, init_db
+from app.core.database import get_conn, get_session, init_db
 from app.core.memory import load_itinerary, save_itinerary
 from app.api.history_routes import _project_tip_enrichment
 from app.planning.runtime_worker import PlanningFinalizer, SpotTipsWorker
@@ -150,14 +150,19 @@ class RuntimeEndToEndTests(unittest.IsolatedAsyncioTestCase):
         active = 0
         maximum = 0
         snapshots = []
+        both_started = asyncio.Event()
 
         async def planning_handler(run, _cancel):
             nonlocal active, maximum
             active += 1
             maximum = max(maximum, active)
             snapshots.append(run["request_snapshot"]["destination"])
-            await asyncio.sleep(0.03)
-            active -= 1
+            if active == 2:
+                both_started.set()
+            try:
+                await asyncio.wait_for(both_started.wait(), timeout=1)
+            finally:
+                active -= 1
             return {}
 
         self.scheduler.register(RunKind.TRAVEL_PLAN, planning_handler)
@@ -214,7 +219,7 @@ class RuntimeEndToEndTests(unittest.IsolatedAsyncioTestCase):
 
         # Finalizer/worker use the application connection helper; bind it to
         # this isolated e2e database rather than the developer's local DB.
-        with patch("app.planning.runtime_worker.get_conn", lambda _path=None: get_conn(self.db_path)), \
+        with patch("app.planning.runtime_worker.get_session", lambda _path=None: get_session(self.db_path)), \
              patch("app.planning.runtime_worker.launch_shadow_profiles") as shadow, \
              patch("app.planning.runtime_worker.generate_tip_enrichment", generate_tips):
             await self.scheduler.start()

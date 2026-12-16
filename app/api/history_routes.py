@@ -7,11 +7,13 @@ import copy
 import json
 from collections.abc import AsyncIterator
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
+from app.core import db_models as db
 from app.core.auth import decode_token
-from app.core.database import get_conn
+from app.core.database import get_session
 from app.core.memory import list_itineraries, list_itineraries_page, load_itinerary
 from app.planning.day_themes import project_legacy_day_themes
 from app.planning.restaurant_enrichment import route_fingerprint
@@ -32,7 +34,7 @@ def _require_user(authorization: str | None) -> str:
 
 
 def _owned_itinerary(plan_id: str, user_id: str, conn):
-    row = conn.execute("SELECT user_id FROM itineraries WHERE id=?", (plan_id,)).fetchone()
+    row = conn.execute(sa.select(db.Itinerary.user_id).where(db.Itinerary.id == plan_id)).mappings().fetchone()
     if not row:
         raise HTTPException(404, "行程不存在")
     if row["user_id"] != user_id:
@@ -46,8 +48,10 @@ def _owned_itinerary(plan_id: str, user_id: str, conn):
 def _tip_run_status(plan_id: str, fingerprint: str, conn) -> str | None:
     """Find the newest independent tip run for this immutable route version."""
     rows = conn.execute(
-        "SELECT status,request_snapshot_json FROM runs WHERE kind='spot_tips' ORDER BY created_at DESC"
-    ).fetchall()
+        sa.select(db.Run.status, db.Run.request_snapshot_json)
+        .where(db.Run.kind == "spot_tips")
+        .order_by(db.Run.created_at.desc())
+    ).mappings().fetchall()
     for row in rows:
         try:
             snapshot = json.loads(row["request_snapshot_json"])
@@ -89,7 +93,7 @@ def get_history(
 ):
     user_id = _require_user(authorization)
     if limit is None:
-        with get_conn() as conn:
+        with get_session() as conn:
             items = list_itineraries(user_id, conn)
         return items
     cursor_parts = None
@@ -101,7 +105,7 @@ def get_history(
             cursor_parts = (created_at, itinerary_id)
         except ValueError as exc:
             raise HTTPException(400, "历史记录游标无效") from exc
-    with get_conn() as conn:
+    with get_session() as conn:
         items, next_cursor = list_itineraries_page(
             user_id, conn, limit=limit, cursor=cursor_parts
         )
@@ -114,7 +118,7 @@ def get_history(
 @router.get("/{plan_id}")
 def get_itinerary(plan_id: str, authorization: str | None = Header(default=None)):
     user_id = _require_user(authorization)
-    with get_conn() as conn:
+    with get_session() as conn:
         data = _owned_itinerary(plan_id, user_id, conn)
         return _project_tip_enrichment(data, user_id, conn)
 
@@ -123,7 +127,7 @@ def get_itinerary(plan_id: str, authorization: str | None = Header(default=None)
 async def retry_itinerary_tips(plan_id: str, authorization: str | None = Header(default=None)):
     """Queue one user-requested retry for the route currently being displayed."""
     user_id = _require_user(authorization)
-    with get_conn() as conn:
+    with get_session() as conn:
         data = _owned_itinerary(plan_id, user_id, conn)
         fingerprint = route_fingerprint(data["plan"])
         existing = load_tip_enrichment(plan_id, user_id, fingerprint, conn)
@@ -149,7 +153,7 @@ async def retry_itinerary_tips(plan_id: str, authorization: str | None = Header(
 @router.get("/{plan_id}/tips/stream")
 async def stream_itinerary_tips(plan_id: str, authorization: str | None = Header(default=None)):
     user_id = _require_user(authorization)
-    with get_conn() as conn:
+    with get_session() as conn:
         _owned_itinerary(plan_id, user_id, conn)
 
     async def events() -> AsyncIterator[str]:

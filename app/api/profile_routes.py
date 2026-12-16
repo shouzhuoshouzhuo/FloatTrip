@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from app.core import db_models as db
 from app.core.auth import decode_token
-from app.core.database import get_conn
+from app.core.database import get_session
 from app.core.travel_memory import MemoryNotFound, MemoryRepository
-
 
 router = APIRouter(prefix="/api", tags=["profile"])
 memories = MemoryRepository()
@@ -55,15 +56,17 @@ def _require_user(authorization: str | None) -> str:
 def get_profile(authorization: str | None = Header(default=None)):
     user_id = _require_user(authorization)
     facts = memories.list(user_id, statuses={"active", "candidate"})
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) AS n FROM itineraries WHERE user_id=?", (user_id,)
-        ).fetchone()
+    with get_session() as conn:
+        trip_count = conn.scalar(
+            sa.select(sa.func.count())
+            .select_from(db.Itinerary)
+            .where(db.Itinerary.user_id == user_id)
+        )
     return {
         "revision": memories.revision(user_id),
         "active_facts": [item for item in facts if item["status"] == "active"],
         "candidate_facts": [item for item in facts if item["status"] == "candidate"],
-        "trip_count": int(row["n"] if row else 0),
+        "trip_count": int(trip_count or 0),
     }
 
 

@@ -2,34 +2,22 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
-import uuid
-from datetime import date, datetime, timezone
+from datetime import date
 from typing import Any
 
+from sqlalchemy.orm import Session
+
+from app.core.enrichments import load_payload, save_payload
 from app.planning.nodes import make_spot_tips_node
-from app.planning.restaurant_enrichment import route_fingerprint
 from app.planning.schemas import TravelPlanState
 
 
-def load_tip_enrichment(itinerary_id: str, user_id: str, fingerprint: str, conn: sqlite3.Connection) -> dict[str, Any] | None:
-    row = conn.execute(
-        "SELECT payload_json FROM itinerary_enrichments WHERE itinerary_id=? AND user_id=? AND kind='spot_tips' AND route_fingerprint=?",
-        (itinerary_id, user_id, fingerprint),
-    ).fetchone()
-    return json.loads(row["payload_json"]) if row else None
+def load_tip_enrichment(itinerary_id: str, user_id: str, fingerprint: str, conn: Session) -> dict[str, Any] | None:
+    return load_payload(conn, itinerary_id, user_id, "spot_tips", fingerprint)
 
 
-def save_tip_enrichment(itinerary_id: str, user_id: str, fingerprint: str, tips: dict[str, str], conn: sqlite3.Connection) -> None:
-    now = datetime.now(timezone.utc).isoformat()
-    conn.execute(
-        """INSERT INTO itinerary_enrichments(id,itinerary_id,user_id,kind,route_fingerprint,payload_json,created_at,updated_at)
-           VALUES(?,?,?,'spot_tips',?,?,?,?)
-           ON CONFLICT(itinerary_id,kind,route_fingerprint) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at""",
-        (str(uuid.uuid4()), itinerary_id, user_id, fingerprint,
-         json.dumps({"route_fingerprint": fingerprint, "tips": tips}, ensure_ascii=False), now, now),
-    )
+def save_tip_enrichment(itinerary_id: str, user_id: str, fingerprint: str, tips: dict[str, str], conn: Session) -> None:
+    save_payload(conn, itinerary_id, user_id, "spot_tips", {"route_fingerprint": fingerprint, "tips": tips})
 
 
 async def generate_tip_enrichment(plan: dict[str, Any], planner_state: dict[str, Any]) -> dict[str, str]:

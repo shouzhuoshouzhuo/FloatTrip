@@ -5,14 +5,20 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import sqlite3
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from app.core.database import get_conn
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from app.core import db_models as db
+from app.core.database import get_session
 from app.planning.helpers import haversine_km
-from app.planning.optimizer import AttractionSubsetOptimizer, daily_bounds_from_constraints
+from app.planning.optimizer import (
+    AttractionSubsetOptimizer,
+    daily_bounds_from_constraints,
+)
 from app.planning.restaurant_enrichment import route_fingerprint
 from app.planning.schemas import TravelPlanState
 
@@ -91,12 +97,20 @@ async def _run_shadow(
 ) -> None:
     shadow_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
-    with get_conn() as conn:
+    with get_session() as conn:
         conn.execute(
-            """INSERT OR IGNORE INTO optimizer_shadow_runs(
-               id,itinerary_id,user_id,profile_version,candidate_pool_fingerprint,
-               status,created_at,updated_at) VALUES(?,?,?,?,?,'running',?,?)""",
-            (shadow_id, itinerary_id, user_id, profile_version, state.candidate_pool_fingerprint, now, now),
+            sa.insert(db.OptimizerShadowRun)
+            .prefix_with("OR IGNORE")
+            .values(
+                id=shadow_id,
+                itinerary_id=itinerary_id,
+                user_id=user_id,
+                profile_version=profile_version,
+                candidate_pool_fingerprint=state.candidate_pool_fingerprint,
+                status="running",
+                created_at=now,
+                updated_at=now,
+            )
         )
     try:
         user_min, user_max = daily_bounds_from_constraints(state.effective_constraints)
@@ -117,29 +131,51 @@ async def _run_shadow(
             "diagnostics": result.diagnostics.model_dump(),
             "comparison": compare_shadow_routes(state.route, result.route, candidates),
         }
-        with get_conn() as conn:
+        with get_session() as conn:
             conn.execute(
-                "UPDATE optimizer_shadow_runs SET status='succeeded',result_json=?,updated_at=? "
-                "WHERE itinerary_id=? AND profile_version=? AND candidate_pool_fingerprint=?",
-                (json.dumps(payload, ensure_ascii=False), datetime.now(timezone.utc).isoformat(), itinerary_id, profile_version, state.candidate_pool_fingerprint),
+                sa.update(db.OptimizerShadowRun)
+                .values(
+                    status="succeeded",
+                    result_json=json.dumps(payload, ensure_ascii=False),
+                    updated_at=datetime.now(timezone.utc).isoformat(),
+                )
+                .where(
+                    db.OptimizerShadowRun.itinerary_id == itinerary_id,
+                    db.OptimizerShadowRun.profile_version == profile_version,
+                    db.OptimizerShadowRun.candidate_pool_fingerprint
+                    == state.candidate_pool_fingerprint,
+                )
             )
     except Exception as exc:
-        with get_conn() as conn:
+        with get_session() as conn:
             conn.execute(
-                "UPDATE optimizer_shadow_runs SET status='failed',error_text=?,updated_at=? "
-                "WHERE itinerary_id=? AND profile_version=? AND candidate_pool_fingerprint=?",
-                (f"{type(exc).__name__}: {exc}", datetime.now(timezone.utc).isoformat(), itinerary_id, profile_version, state.candidate_pool_fingerprint),
+                sa.update(db.OptimizerShadowRun)
+                .values(
+                    status="failed",
+                    error_text=f"{type(exc).__name__}: {exc}",
+                    updated_at=datetime.now(timezone.utc).isoformat(),
+                )
+                .where(
+                    db.OptimizerShadowRun.itinerary_id == itinerary_id,
+                    db.OptimizerShadowRun.profile_version == profile_version,
+                    db.OptimizerShadowRun.candidate_pool_fingerprint
+                    == state.candidate_pool_fingerprint,
+                )
             )
 
 
 def record_route_edit(
     itinerary_id: str,
     plan: dict[str, Any],
-    conn: sqlite3.Connection,
+    conn: Session,
 ) -> None:
     now = datetime.now(timezone.utc).isoformat()
     conn.execute(
-        "UPDATE optimizer_shadow_runs SET first_user_edit_at=COALESCE(first_user_edit_at,?),"
-        "edited_route_fingerprint=?,updated_at=? WHERE itinerary_id=?",
-        (now, route_fingerprint(plan), now, itinerary_id),
+        sa.update(db.OptimizerShadowRun)
+        .values(
+            first_user_edit_at=sa.func.coalesce(db.OptimizerShadowRun.first_user_edit_at, now),
+            edited_route_fingerprint=route_fingerprint(plan),
+            updated_at=now,
+        )
+        .where(db.OptimizerShadowRun.itinerary_id == itinerary_id)
     )

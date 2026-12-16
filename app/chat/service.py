@@ -10,27 +10,32 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app.chat.models import DialogueDecision
-from app.chat.models import MainAgentContext
+import sqlalchemy as sa
+
 from app.chat.artifacts import public_tool_artifact, validate_message_artifacts
-from app.chat.tool_results import tool_result_text
-from app.chat.prompts import main_agent_messages
-from app.core.database import get_conn
 from app.chat.memory_service import ChatMemoryService
+from app.chat.models import DialogueDecision, MainAgentContext
 from app.chat.planning_memory import PlanningMemoryMatcher
-from app.core.planning_constraints import compatibility_preferences, planning_instruction
+from app.chat.prompts import main_agent_messages
+from app.chat.tool_results import tool_result_text
+from app.core import db_models as db
+from app.core.database import get_session
 from app.core.planning_brief import required_brief_fields
+from app.core.planning_constraints import (
+    compatibility_preferences,
+    planning_instruction,
+)
 from app.core.travel_memory import ConversationMemoryRepository
 from app.runtime.manager import RunManager
 from app.runtime.models import RunKind, concurrency_key
+from app.runtime.observability import metrics
 from app.runtime.repositories import (
-    ConversationRunActive,
     ConversationRepository,
+    ConversationRunActive,
     OwnedResourceNotFound,
     PlanningBriefRepository,
     RunRepository,
 )
-from app.runtime.observability import metrics
 
 
 class ChatService:
@@ -85,12 +90,17 @@ class ChatService:
 
         def create_run(conn, snapshot, conversation_id):
             active = conn.execute(
-                "SELECT * FROM runs WHERE conversation_id=? AND user_id=? "
-                "AND kind IN ('chat','travel_plan','revision') "
-                "AND status IN ('queued','running','waiting_user') "
-                "AND (? IS NULL OR id<>?) ORDER BY created_at DESC,id DESC LIMIT 1",
-                (conversation_id, user_id, origin_chat_run_id, origin_chat_run_id),
-            ).fetchone()
+                sa.select(db.Run.__table__)
+                .where(
+                    db.Run.conversation_id == conversation_id,
+                    db.Run.user_id == user_id,
+                    db.Run.kind.in_(["chat", "travel_plan", "revision"]),
+                    db.Run.status.in_(["queued", "running", "waiting_user"]),
+                    sa.or_(origin_chat_run_id is None, db.Run.id != origin_chat_run_id),
+                )
+                .order_by(db.Run.created_at.desc(), db.Run.id.desc())
+                .limit(1)
+            ).mappings().fetchone()
             if active:
                 raise ConversationRunActive(dict(active))
             run_id = str(uuid.uuid4())
@@ -206,11 +216,15 @@ class ChatService:
         # Accepted answers are also available to pre-upgrade waiting tools whose
         # old checkpoint had no revision child graph. Never silently submit one.
         def accepted_answers():
-            with get_conn(self.manager.db_path) as conn:
+            with get_session(self.manager.db_path) as conn:
                 rows = conn.execute(
-                    "SELECT value_json FROM run_interaction_responses WHERE run_id=? ORDER BY created_at,interaction_id",
-                    (run["id"],),
-                ).fetchall()
+                    sa.select(db.RunInteractionResponse.value_json)
+                    .where(db.RunInteractionResponse.run_id == run["id"])
+                    .order_by(
+                        db.RunInteractionResponse.created_at,
+                        db.RunInteractionResponse.interaction_id,
+                    )
+                ).mappings().fetchall()
             return [json.loads(row["value_json"]) for row in rows]
         user_message = str(run["request_snapshot"].get("text") or modification_notes)
         for answer in await asyncio.to_thread(accepted_answers):
@@ -237,7 +251,8 @@ class ChatService:
         }
         from app.planning.graph import build_runtime_revision_graph
         from app.planning.runtime_worker import (
-            PlanningFinalizer, revision_snapshot_to_state,
+            PlanningFinalizer,
+            revision_snapshot_to_state,
         )
 
         # Inherit the parent graph checkpoint and task namespace. LangGraph resumes
@@ -600,23 +615,29 @@ class ChatService:
     ) -> dict[str, Any]:
         if not itinerary_id:
             raise OwnedResourceNotFound("base itinerary not found")
-        with get_conn(self.manager.db_path) as conn:
+        with get_session(self.manager.db_path) as conn:
             row = conn.execute(
-                "SELECT id,destination,start_date,end_date,version,query "
-                "FROM itineraries WHERE id=? AND user_id=?",
-                (itinerary_id, user_id),
-            ).fetchone()
+                sa.select(
+                    db.Itinerary.id,
+                    db.Itinerary.destination,
+                    db.Itinerary.start_date,
+                    db.Itinerary.end_date,
+                    db.Itinerary.version,
+                    db.Itinerary.query,
+                ).where(db.Itinerary.id == itinerary_id, db.Itinerary.user_id == user_id)
+            ).mappings().fetchone()
         if not row:
             raise OwnedResourceNotFound("base itinerary not found")
         return dict(row)
 
     def _itinerary_is_modifiable(self, user_id: str, itinerary_id: str) -> bool:
         """Check the private checkpoint without ever placing it in LLM context."""
-        with get_conn(self.manager.db_path) as conn:
+        with get_session(self.manager.db_path) as conn:
             row = conn.execute(
-                "SELECT planner_state_json FROM itineraries WHERE id=? AND user_id=?",
-                (itinerary_id, user_id),
-            ).fetchone()
+                sa.select(db.Itinerary.planner_state_json).where(
+                    db.Itinerary.id == itinerary_id, db.Itinerary.user_id == user_id
+                )
+            ).mappings().fetchone()
         return bool(row and row["planner_state_json"])
 
     @staticmethod

@@ -11,3 +11,5 @@ PyYAML>=6.0
 httpx
 PyJWT>=2.0
 redis>=5.0
+SQLAlchemy>=2.0,<3
+alembic>=1.14,<2

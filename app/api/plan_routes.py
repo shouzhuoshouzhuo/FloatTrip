@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from itertools import permutations
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
+from app.core import db_models as db
 from app.core.auth import decode_token
 from app.core.cache import POI_TTL, get_cached, poi_cache_key, set_cached
-from app.core.database import get_conn
+from app.core.database import get_session
 from app.core.memory import (
     load_itinerary,
     update_plan_json,
@@ -29,9 +33,17 @@ from app.providers.amap.poi import (
     search_around_pois,
     search_city_pois,
 )
-from pydantic import BaseModel
 
 router = APIRouter()
+
+
+def _require_owner(conn: Session, plan_id: str, user_id: str) -> None:
+    owner = conn.scalar(sa.select(db.Itinerary.user_id).where(db.Itinerary.id == plan_id))
+    if owner is None:
+        raise HTTPException(status_code=404, detail="行程不存在")
+    if owner != user_id:
+        raise HTTPException(status_code=403, detail="无权访问")
+
 
 
 class RestaurantEnrichmentRequest(BaseModel):
@@ -50,14 +62,8 @@ def create_restaurant_enrichment(
     user_id = decode_token(authorization[7:])
     if not user_id:
         raise HTTPException(status_code=401, detail="token 无效或已过期")
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT user_id FROM itineraries WHERE id=?", (plan_id,)
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="行程不存在")
-        if row["user_id"] != user_id:
-            raise HTTPException(status_code=403, detail="无权访问")
+    with get_session() as conn:
+        _require_owner(conn, plan_id, user_id)
         data = load_itinerary(plan_id, conn)
         plan = data["plan"]
         fingerprint = route_fingerprint(plan)
@@ -67,7 +73,7 @@ def create_restaurant_enrichment(
     payload = generate_restaurant_enrichment(
         plan, api_key=amap_key(), search_around=search_around_pois
     )
-    with get_conn() as conn:
+    with get_session() as conn:
         save_restaurant_enrichment(plan_id, user_id, payload, conn)
     return {"enrichment": payload, "cached": False}
 
@@ -82,12 +88,8 @@ def get_restaurant_enrichment(
     user_id = decode_token(authorization[7:])
     if not user_id:
         raise HTTPException(status_code=401, detail="token 无效或已过期")
-    with get_conn() as conn:
-        row = conn.execute("SELECT user_id FROM itineraries WHERE id=?", (plan_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="行程不存在")
-        if row["user_id"] != user_id:
-            raise HTTPException(status_code=403, detail="无权访问")
+    with get_session() as conn:
+        _require_owner(conn, plan_id, user_id)
         data = load_itinerary(plan_id, conn)
         payload = load_restaurant_enrichment(
             plan_id, user_id, route_fingerprint(data["plan"]), conn
@@ -249,15 +251,9 @@ def optimize_day(req: OptimizeDayRequest, authorization: str | None = Header(def
     if not user_id:
         raise HTTPException(status_code=401, detail="token 无效或已过期")
 
-    with get_conn() as conn:
+    with get_session() as conn:
         # 校验所有权
-        row = conn.execute(
-            "SELECT user_id FROM itineraries WHERE id=?", (req.plan_id,)
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="行程不存在")
-        if row["user_id"] != user_id:
-            raise HTTPException(status_code=403, detail="无权访问")
+        _require_owner(conn, req.plan_id, user_id)
 
         data = load_itinerary(req.plan_id, conn)
 
@@ -275,7 +271,7 @@ def optimize_day(req: OptimizeDayRequest, authorization: str | None = Header(def
 
     # 原地更新 plan 并写回 DB
     day_obj["timeline"] = optimized_timeline
-    with get_conn() as conn:
+    with get_session() as conn:
         ok = update_plan_json(
             req.plan_id, user_id, plan, conn,
             expected_lock_version=expected_lock_version,
@@ -308,14 +304,8 @@ def revert_day(req: RevertDayRequest, authorization: str | None = Header(default
     if not user_id:
         raise HTTPException(status_code=401, detail="token 无效或已过期")
 
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT user_id FROM itineraries WHERE id=?", (req.plan_id,)
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="行程不存在")
-        if row["user_id"] != user_id:
-            raise HTTPException(status_code=403, detail="无权访问")
+    with get_session() as conn:
+        _require_owner(conn, req.plan_id, user_id)
 
         data = load_itinerary(req.plan_id, conn)
 
@@ -326,7 +316,7 @@ def revert_day(req: RevertDayRequest, authorization: str | None = Header(default
         raise HTTPException(status_code=400, detail=f"第 {req.day} 天不存在")
 
     day_obj["timeline"] = req.original_timeline
-    with get_conn() as conn:
+    with get_session() as conn:
         ok = update_plan_json(
             req.plan_id, user_id, plan, conn,
             expected_lock_version=expected_lock_version,
@@ -438,14 +428,8 @@ def save_timeline(
     if not user_id:
         raise HTTPException(status_code=401, detail="token 无效或已过期")
 
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT user_id FROM itineraries WHERE id=?", (plan_id,)
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="行程不存在")
-        if row["user_id"] != user_id:
-            raise HTTPException(status_code=403, detail="无权访问")
+    with get_session() as conn:
+        _require_owner(conn, plan_id, user_id)
         data = load_itinerary(plan_id, conn)
 
     plan = data["plan"]
@@ -480,7 +464,7 @@ def save_timeline(
         _recalc_dists(payload.timeline)
         day_obj["timeline"] = payload.timeline
 
-    with get_conn() as conn:
+    with get_session() as conn:
         ok = update_plan_json(
             plan_id, user_id, plan, conn,
             expected_lock_version=expected_lock_version,
@@ -566,14 +550,8 @@ def save_plan_metadata(
     if not user_id:
         raise HTTPException(status_code=401, detail="token 无效或已过期")
 
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT user_id FROM itineraries WHERE id=?", (plan_id,)
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="行程不存在")
-        if row["user_id"] != user_id:
-            raise HTTPException(status_code=403, detail="无权访问")
+    with get_session() as conn:
+        _require_owner(conn, plan_id, user_id)
         data = load_itinerary(plan_id, conn)
 
     plan = data["plan"]
@@ -593,7 +571,7 @@ def save_plan_metadata(
             if day_obj is not None:
                 day_obj["theme"] = theme
 
-    with get_conn() as conn:
+    with get_session() as conn:
         ok = update_plan_json(
             plan_id, user_id, plan, conn,
             expected_lock_version=expected_lock_version,
@@ -621,8 +599,9 @@ def route_walking(
     if not decode_token(authorization[7:]):
         raise HTTPException(status_code=401, detail="token 无效或已过期")
 
-    from app.core.http import http_get_json
     from urllib.parse import urlencode
+
+    from app.core.http import http_get_json
     key = amap_key()
     if not key:
         raise HTTPException(status_code=503, detail="未配置 AMAP_API_KEY")
