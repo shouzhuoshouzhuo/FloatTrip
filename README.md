@@ -45,29 +45,23 @@ Web 采用浅蓝玻璃界面。桌面端并排查看对话、路线与地图；�
 
 ## 界面展示
 
-### 一句话开始
+### 杭州一日游：从对话到高德路线
 
-输入目的地、日期和偏好，从首页进入持续对话的旅行工作区。
+两个人去杭州玩一天，打车出行，时间多留给景点还是杭帮菜？DeepSeek 先追问旅行重点。确认「以景点为主，午餐就近解决」后，途见排出四站行程，并在高德地图上标出路线。
 
-<p align="center">
-  <img src="static/images/readme/shanghai-four-stops-home-20260926.png" alt="途见新版首页：旅行需求输入框与已保存行程入口" width="1100" />
-</p>
+**清河坊步行街 → 吴山景区 → 高银美食街 → 湖滨步行街**
 
-### 把行程改成自己的节奏
+[![杭州一日游实录：输入需求、回答追问、生成行程、查看吴山景区和高德路线，最后查看旅行画像](static/images/readme/hangzhou.webp)](static/videos/readme/hangzhou.webm)
 
-在逐日路线中直接编辑时间与地点，修改后统一保存；草稿支持撤销、重做和跨日切换。
+[观看杭州规划实录（WebM · 47 秒）](static/videos/readme/hangzhou.webm) · 实际调用 DeepSeek 和高德地图，部分等待过程已加速。
 
-<p align="center">
-  <img src="static/images/readme/shanghai-four-stops-editor-20260926.png" alt="途见行程编辑界面：时间输入、地点调整和撤销重做操作" width="1100" />
-</p>
+### 旅行画像：把偏好带到下一次对话
 
-### 旅行记忆由你管理
+这次规划前，我们在「我的旅行画像」中添加了「喜欢沿湖散步，逛江南园林和历史街区」。点击「记住这条」，就能在「途见已经记住」里查看、编辑或忘记这条偏好。
 
-偏好以可见条目呈现，可编辑、忘记或补充，无需每次重新解释。
+[![打开旅行画像，添加旅行主题偏好并查看已保存的记忆](static/images/readme/travel-memory.webp)](static/videos/readme/travel-memory.webm)
 
-<p align="center">
-  <img src="static/images/readme/shanghai-four-stops-profile-20260926.png" alt="途见旅行画像：管理旅行节奏、景点和饮食偏好" width="1100" />
-</p>
+[观看旅行画像实录（WebM · 10 秒）](static/videos/readme/travel-memory.webm)
 
 <a id="quick-start"></a>
 
