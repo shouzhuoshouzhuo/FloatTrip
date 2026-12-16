@@ -19,10 +19,16 @@
 </div>
 
 <p align="center">
-  <img src="static/images/readme/shanghai-four-stops-workspace-20260926.png" alt="上海一日四景点：静安寺、上海城隍庙、豫园、外滩，含天气与高德真实驾车路线" width="1200" />
+  <img src="static/images/readme/hangzhou-home.png" alt="途见首页，杭州西湖背景下的旅行需求输入框、出行选项和旅行灵感卡片" width="1200" />
+  <br />
+  <sub>首页 · 写下旅行想法，选择出行天数、同行人和旅行节奏</sub>
 </p>
 
-<p align="center"><sub>上海一日 4 个景点 · 天气、逐日安排与高德真实道路路线</sub></p>
+<p align="center">
+  <img src="static/images/readme/hangzhou-workspace.png" alt="杭州一日游工作区，左侧为规划对话，中间是四站行程，右侧为高德地图路线" width="1200" />
+  <br />
+  <sub>旅行工作区 · 从清河坊步行街到湖滨步行街，对照高德地图查看四站行程</sub>
+</p>
 
 <a id="features"></a>
 
